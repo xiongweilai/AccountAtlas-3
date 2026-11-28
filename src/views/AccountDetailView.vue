@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AccountSecrets from '../components/AccountSecrets.vue'
 import {
   ACCOUNT_USAGE_LABEL,
   REGISTER_LABEL,
@@ -240,16 +241,7 @@ onMounted(load)
         </div>
       </v-card>
 
-      <v-card class="pa-4 mb-4">
-        <div class="d-flex align-center">
-          <v-icon icon="mdi-shield-lock-outline" size="20" class="me-2" style="color: #188038" />
-          <span class="text-body-1 font-weight-bold">安全资料</span>
-          <v-spacer />
-          <v-btn variant="text" size="small" color="primary" @click="router.push('/vault')">进入保险库</v-btn>
-        </div>
-        <v-divider class="my-3" />
-        <v-chip size="small" class="aa-chip">保险库尚未初始化 · P2 接入</v-chip>
-      </v-card>
+      <AccountSecrets :owner-id="id" class="mb-4" />
 
       <v-card class="pa-4">
         <div class="d-flex align-center">

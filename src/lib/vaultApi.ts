@@ -1,9 +1,11 @@
 import { supabase } from './supabase'
 import type { VaultConfig } from './vault'
 
-export type VaultItemType = 'recovery_code' | 'backup_code' | 'token' | 'note'
+export type VaultItemType = 'password' | 'totp' | 'recovery_code' | 'backup_code' | 'token' | 'note'
 
 export const VAULT_ITEM_LABEL: Record<VaultItemType, string> = {
+  password: '密码',
+  totp: '验证码器',
   recovery_code: '恢复码',
   backup_code: '备用验证码',
   token: '令牌',
@@ -75,6 +77,19 @@ export async function listVaultItems(): Promise<VaultItemRow[]> {
   const res = await supabase
     .from('vault_items')
     .select('id,item_type,label,cipher_iv,cipher_ct,remaining_count,created_at,updated_at')
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as VaultItemRow[]
+}
+
+/** 某个账号 / 邮箱名下的密文条目 */
+export async function listVaultItemsFor(ownerType: 'account' | 'email' | 'software' | 'other', ownerId: string): Promise<VaultItemRow[]> {
+  const res = await supabase
+    .from('vault_items')
+    .select('id,item_type,label,cipher_iv,cipher_ct,remaining_count,created_at,updated_at')
+    .eq('owner_type', ownerType)
+    .eq('owner_id', ownerId)
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
   if (res.error) throw new Error(res.error.message)
