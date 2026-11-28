@@ -421,3 +421,9 @@ body {
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+
+/* 待办标题允许换行，避免被截断 */
+.aa-todo .v-list-item-title {
+  white-space: normal;
+  line-height: 1.35;
+}

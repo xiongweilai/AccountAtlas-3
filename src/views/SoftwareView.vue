@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { createSoftware, deleteSoftware, listSoftware, type SoftwareRow } from '../lib/api'
+import { createSoftware, deleteSoftware, listSoftware, listTemplates, type SoftwareRow, type SoftwareTemplateRow } from '../lib/api'
 
 const rows = ref<SoftwareRow[]>([])
 const loading = ref(true)
@@ -10,6 +10,15 @@ const busy = ref(false)
 const error = ref('')
 const snack = ref({ show: false, text: '' })
 const form = ref({ name: '', category: '', official_url: '', signup_url: '' })
+const templates = ref<SoftwareTemplateRow[]>([])
+const templateId = ref('')
+
+function applyTemplate(id: string) {
+  const t = templates.value.find((x) => x.id === id)
+  templateId.value = id
+  if (!t) return
+  form.value = { name: t.name, category: t.category, official_url: t.official_url, signup_url: t.signup_url }
+}
 
 async function load() {
   loading.value = true
@@ -28,6 +37,7 @@ function show(e: unknown) {
 
 function openAdd() {
   form.value = { name: '', category: '', official_url: '', signup_url: '' }
+  templateId.value = ''
   error.value = ''
   dialog.value = true
 }
@@ -65,6 +75,11 @@ const router = useRouter()
 
 onMounted(async () => {
   await load()
+  try {
+    templates.value = await listTemplates()
+  } catch {
+    /* 模板加载失败不阻塞手动添加 */
+  }
   if (route.query.new === '1') openAdd()
 })
 
@@ -123,6 +138,13 @@ watch(
       <v-card>
         <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加软件</v-card-title>
         <v-card-text class="px-5">
+          <v-select
+            v-if="templates.length"
+            :model-value="templateId"
+            label="从模板开始（可选）"
+            :items="templates.map((t) => ({ title: `${t.name} · ${t.category}`, value: t.id }))"
+            @update:model-value="applyTemplate"
+          />
           <v-text-field v-model="form.name" label="软件名称" placeholder="Cloudflare / ChatGPT" autofocus />
           <v-text-field v-model="form.category" label="分类" placeholder="云服务 / AI / 开发工具" />
           <v-text-field v-model="form.official_url" label="官方网站" placeholder="https://" />

@@ -276,6 +276,42 @@ export async function deleteAccount(id: string): Promise<void> {
   if (res.error) throw new Error(res.error.message)
 }
 
+/* ---------------- 模板 / 全量读取（P3） ---------------- */
+
+export interface SoftwareTemplateRow {
+  id: string
+  name: string
+  category: string
+  official_url: string
+  signup_url: string
+  description: string
+  registration_steps: string[]
+  prerequisites: string[]
+  security_guidance: string[]
+}
+
+export async function listTemplates(): Promise<SoftwareTemplateRow[]> {
+  const res = await supabase.from('software_templates').select('*').eq('is_active', true).order('name')
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as SoftwareTemplateRow[]
+}
+
+export async function listAllAccounts(): Promise<AccountRow[]> {
+  const res = await supabase.from('accounts').select('*').is('deleted_at', null)
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as AccountRow[]
+}
+
+export async function listAllRelations(): Promise<RelationRow[]> {
+  const res = await supabase.from('relations').select('*').is('deleted_at', null)
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as RelationRow[]
+}
+
+export async function listAllEmails(): Promise<EmailRow[]> {
+  return listEmails()
+}
+
 /* ---------------- 关系：账号 ↔ 邮箱 ---------------- */
 
 export type RelationType = 'login_email' | 'bound_email' | 'notification_email' | 'billing_email' | 'recovery_email'

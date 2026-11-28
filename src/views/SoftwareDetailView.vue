@@ -97,6 +97,14 @@ function openSite() {
   if (url) window.open(url, '_blank', 'noopener')
 }
 
+/** 注册引导：打开官网并把状态置为“注册中”，Atlas 不代填也不验证 */
+function openSignup() {
+  const url = software.value?.signup_url
+  if (!url) return
+  window.open(url, '_blank', 'noopener')
+  form.value.register_status = 'in_progress'
+}
+
 onMounted(load)
 </script>
 
@@ -231,6 +239,9 @@ onMounted(load)
           <v-text-field v-model="form.nickname" label="账号名称" placeholder="主账号 / 工作账号" autofocus />
           <v-text-field v-model="form.username" label="用户标识" placeholder="用户名 / 邮箱 / 用户 ID" />
           <v-text-field v-model="form.login_method" label="登录方式" placeholder="邮箱密码 / Google / Apple" />
+          <v-btn v-if="software.signup_url" block variant="tonal" prepend-icon="mdi-open-in-new" class="mb-3" @click="openSignup">
+            还没注册？去官网注册（完成后回来选“已完成”）
+          </v-btn>
           <v-select
             v-model="form.register_status"
             label="注册状态"

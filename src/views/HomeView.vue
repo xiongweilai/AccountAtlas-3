@@ -1,29 +1,41 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { loadCounts, type Counts } from '../lib/api'
+import { listAllAccounts, listAllEmails, listAllRelations, listSoftware } from '../lib/api'
+import { listVaultItems } from '../lib/vaultApi'
+import { deriveTodos, type DerivedTodo } from '../lib/todos'
+import { useSessionStore } from '../stores/session'
 
 const router = useRouter()
-const counts = ref<Counts>({ emails: 0, software: 0, accounts: 0, incomplete: 0 })
+const session = useSessionStore()
+const counts = ref({ software: 0, accounts: 0, emails: 0, incomplete: 0 })
+const todos = ref<DerivedTodo[]>([])
 
 const centers = [
   { path: '/emails', title: '邮箱中心', desc: '邮箱、用途与关联', icon: 'mdi-email-outline', color: '#3478F6' },
   { path: '/software', title: '软件中心', desc: '软件与多个账号', icon: 'mdi-apps', color: '#8B5CF6' },
-  { path: '/relations', title: '关联中心', desc: '查看身份关系', icon: 'mdi-link-variant', color: '#0D9488' },
-  { path: '/vault', title: '安全保险库', desc: '加密敏感资料', icon: 'mdi-shield-lock-outline', color: '#188038' }
-]
-
-const quick = [
-  { label: '添加邮箱', icon: 'mdi-plus', to: { path: '/emails', query: { new: '1' } } },
-  { label: '添加软件', icon: 'mdi-plus', to: { path: '/software', query: { new: '1' } } },
-  { label: '导入数据', icon: 'mdi-tray-arrow-up', to: { path: '/data' } }
+  { path: '/todos', title: '待办中心', desc: '该补的、该验证的', icon: 'mdi-clipboard-text-outline', color: '#0D9488' },
+  { path: '/vault', title: '安全保险库', desc: '密码与验证码', icon: 'mdi-shield-lock-outline', color: '#188038' }
 ]
 
 onMounted(async () => {
   try {
-    counts.value = await loadCounts()
+    const [software, accounts, emails, relations, secrets] = await Promise.all([
+      listSoftware(),
+      listAllAccounts(),
+      listAllEmails(),
+      listAllRelations(),
+      listVaultItems().catch(() => [])
+    ])
+    counts.value = {
+      software: software.length,
+      accounts: accounts.length,
+      emails: emails.length,
+      incomplete: accounts.filter((a) => a.register_status !== 'completed').length
+    }
+    todos.value = deriveTodos({ software, accounts, emails, relations, secrets })
   } catch {
-    /* 未登录或网络异常时保持 0 */
+    /* 未登录或无网络时保持空 */
   }
 })
 </script>
@@ -35,6 +47,7 @@ onMounted(async () => {
         <p class="aa-overline">PERSONAL DIGITAL ASSETS</p>
         <h1 class="aa-display">Account Atlas</h1>
       </div>
+      <v-btn icon="mdi-magnify" variant="flat" color="#F2F2F5" size="small" class="me-2" @click="router.push('/search')" />
       <v-btn icon="mdi-shield-check-outline" variant="flat" color="#F2F2F5" size="small" @click="router.push('/vault')" />
     </header>
 
@@ -72,37 +85,22 @@ onMounted(async () => {
       </v-col>
     </v-row>
 
-    <v-card class="pa-4 mt-4" @click="router.push('/relations')">
+    <v-card class="pa-4 mt-4" @click="router.push('/todos')">
       <div class="d-flex align-center">
         <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: #6e6e73" />
-        <span class="text-body-1 font-weight-bold" style="letter-spacing: -0.01em">注册与完善</span>
+        <span class="text-body-1 font-weight-bold" style="letter-spacing: -0.01em">待办</span>
         <v-spacer />
-        <v-chip size="small" class="aa-chip-warn">{{ counts.incomplete }} 项待处理</v-chip>
+        <v-chip size="small" :class="todos.length ? 'aa-chip-warn' : 'aa-chip'">{{ todos.length }} 项待处理</v-chip>
       </div>
       <v-divider class="my-3" />
-      <div class="d-flex align-center">
-        <span class="aa-subtitle">尚未完成的软件账号登记</span>
-        <v-spacer />
-        <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" />
+      <div v-if="todos.length">
+        <div v-for="(t, i) in todos.slice(0, 3)" :key="t.id" class="d-flex align-center py-2" :style="i < Math.min(3, todos.length) - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
+          <span class="text-body-2 flex-grow-1" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ t.title }}</span>
+          <v-icon icon="mdi-chevron-right" size="16" color="#C4C4C9" />
+        </div>
+        <div class="aa-subtitle mt-2">还有 {{ Math.max(0, todos.length - 3) }} 项，进入待办中心查看</div>
       </div>
-    </v-card>
-
-    <v-card class="pa-4 mt-4">
-      <div class="d-flex align-center mb-3">
-        <v-icon icon="mdi-plus-circle-outline" size="20" class="me-2" style="color: #3478F6" />
-        <span class="text-body-1 font-weight-bold" style="letter-spacing: -0.01em">快速操作</span>
-      </div>
-      <div class="d-flex flex-wrap" style="gap: 8px">
-        <v-chip
-          v-for="q in quick"
-          :key="q.label"
-          class="aa-chip"
-          :prepend-icon="q.icon"
-          @click="router.push(q.to)"
-        >
-          {{ q.label }}
-        </v-chip>
-      </div>
+      <div v-else class="aa-subtitle">所有账号都处于完整状态。</div>
     </v-card>
   </div>
 </template>
