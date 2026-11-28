@@ -1,0 +1,423 @@
+/* Account Atlas · 设计系统落地
+   Style: Soft UI Evolution（取 Minimal/Swiss 的留白与层级）
+   Type:  Inter（Latin）+ 系统中文字体
+   Palette: 中性灰底 + Google 蓝主色（用户偏好 Apple/Google 取向）
+*/
+
+:root {
+  --aa-bg: #f5f5f7;
+  --aa-surface: #ffffff;
+  --aa-surface-2: #f2f2f5;
+  --aa-text: #1d1d1f;
+  --aa-text-2: #6e6e73;
+  --aa-text-3: #8e8e93;
+  --aa-border: #e6e6eb;
+  --aa-primary: #1a73e8;
+  --aa-primary-soft: rgba(26, 115, 232, 0.09);
+  --aa-danger: #d93025;
+  --aa-radius: 16px;
+}
+
+html,
+body {
+  background: var(--aa-bg);
+  color: var(--aa-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Segoe UI', sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+  letter-spacing: -0.006em;
+}
+
+/* 标题层级：更紧的字距，接近 Apple/Google 的观感 */
+.text-h5,
+.aa-title {
+  letter-spacing: -0.02em !important;
+  font-weight: 650 !important;
+}
+
+.aa-subtitle {
+  color: var(--aa-text-2);
+  font-size: 13px;
+  letter-spacing: 0;
+}
+
+/* 卡片：细边框、无重阴影 */
+.v-card {
+  border-color: var(--aa-border) !important;
+  box-shadow: none !important;
+  border-radius: var(--aa-radius) !important;
+}
+
+/* App Bar 与底部导航 */
+.v-app-bar {
+  border-bottom-color: var(--aa-border) !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  letter-spacing: -0.01em;
+}
+
+.v-bottom-navigation {
+  border-top: 1px solid var(--aa-border);
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  height: 62px !important;
+  box-shadow: none !important;
+}
+
+.v-bottom-navigation .v-btn {
+  height: 62px !important;
+  opacity: 1;
+}
+
+.v-bottom-navigation .v-btn--active .v-btn__overlay {
+  opacity: 0.06;
+}
+
+/* 列表 */
+.v-list-item {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.v-list-item-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.v-list-item-subtitle {
+  font-size: 12.5px !important;
+  color: var(--aa-text-2) !important;
+  letter-spacing: 0;
+}
+
+/* 输入框 */
+.v-field--variant-outlined .v-field__outline__start,
+.v-field--variant-outlined .v-field__outline__end,
+.v-field--variant-outlined .v-field__outline__notch {
+  border-color: var(--aa-border);
+}
+
+.v-field--focused .v-field__outline__start,
+.v-field--focused .v-field__outline__end,
+.v-field--focused .v-field__outline__notch {
+  border-color: var(--aa-primary);
+}
+
+.v-field-label {
+  letter-spacing: 0;
+}
+
+/* 主按钮 */
+.v-btn--variant-flat.v-btn--color-primary,
+.v-btn.bg-primary {
+  box-shadow: 0 1px 2px rgba(26, 115, 232, 0.24);
+}
+
+/* 概览数字：数字用等宽数字位，视觉更稳 */
+.aa-stat-value {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.aa-stat-label {
+  font-size: 12.5px;
+  color: var(--aa-text-2);
+  letter-spacing: 0;
+}
+
+/* 图标容器 */
+.aa-icon-tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--aa-primary-soft);
+  color: var(--aa-primary);
+  flex: none;
+}
+
+/* 空状态 */
+.aa-empty {
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.aa-empty-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+  background: var(--aa-surface-2);
+  color: var(--aa-text-3);
+}
+
+.aa-empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.aa-empty-desc {
+  margin: 6px auto 0;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--aa-text-2);
+}
+
+/* 页面容器 */
+.aa-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 20px 96px;
+}
+
+@media (min-width: 700px) {
+  .aa-page {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+
+/* 减少动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 分隔线：极细、低对比 */
+.v-divider {
+  border-color: #ececf1 !important;
+  opacity: 1 !important;
+}
+
+/* 底部导航：去掉选中块，只用颜色区分 */
+.v-bottom-navigation .v-btn--active .v-btn__overlay,
+.v-bottom-navigation .v-btn__overlay {
+  opacity: 0 !important;
+}
+
+.v-bottom-navigation .v-btn {
+  color: #8e8e93;
+}
+
+.v-bottom-navigation .v-btn--active,
+.v-bottom-navigation .v-btn--active .v-icon,
+.v-bottom-navigation .v-btn--active span {
+  color: var(--aa-primary) !important;
+}
+
+/* 次要操作图标：默认中性，hover 才提示危险 */
+.aa-icon-muted {
+  color: #b0b0b6 !important;
+}
+
+.aa-icon-muted:hover {
+  color: var(--aa-danger) !important;
+}
+
+/* App Bar 底线更轻 */
+.v-app-bar.v-toolbar {
+  border-bottom: 1px solid #ececf1 !important;
+}
+
+/* 终版微调：更大的圆角与更克制的层级 */
+.v-card {
+  border-radius: 18px !important;
+}
+
+.aa-page h1.text-h5,
+.text-h5.aa-title {
+  font-size: 26px !important;
+  line-height: 1.25 !important;
+}
+
+.aa-stat-value {
+  font-size: 28px;
+}
+
+.v-list-item {
+  min-height: 64px;
+}
+
+.aa-icon-tile {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+
+/* ===== 参考稿：首页信息层级 ===== */
+.aa-overline {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #8e8e93;
+}
+
+.aa-display {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.aa-h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.aa-section-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #6e6e73;
+}
+
+.aa-big-number {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.aa-big-label {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #6e6e73;
+}
+
+.aa-grid-card {
+  height: 100%;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 20px !important;
+  cursor: pointer;
+}
+
+.aa-grid-title {
+  margin-top: 14px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.aa-grid-desc {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: #6e6e73;
+  line-height: 1.45;
+}
+
+.aa-chip {
+  background: #f2f2f5 !important;
+  color: #3c3c43 !important;
+  font-weight: 500;
+}
+
+.aa-tab-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.v-bottom-navigation .v-btn {
+  height: 56px !important;
+}
+
+/* 网格卡片：上下留白，避免文字贴边 */
+.aa-grid-card {
+  padding: 20px 18px 22px !important;
+  min-height: 138px;
+}
+
+/* 待处理标签：只用暖色提示，不被 .aa-chip 覆盖 */
+.aa-chip-warn {
+  background: #ffe9d9 !important;
+  color: #b45309 !important;
+  font-weight: 500;
+}
+
+.aa-page {
+  padding-top: calc(env(safe-area-inset-top) + 22px);
+}
+
+/* 网格卡片改为常规流式，图标与标题紧挨 */
+.aa-grid-card {
+  display: block !important;
+  min-height: 132px;
+  padding: 18px !important;
+}
+
+.aa-grid-title {
+  margin-top: 12px;
+}
+
+/* 详情页 */
+.aa-software-name {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.aa-chip-ok {
+  background: #e6f4ea !important;
+  color: #137333 !important;
+  font-weight: 500;
+}
+
+.aa-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 0;
+}
+
+.aa-kv-label {
+  font-size: 13px;
+  color: #6e6e73;
+  flex: none;
+}
+
+.aa-kv-value {
+  font-size: 15px;
+  text-align: right;
+  word-break: break-word;
+}
+
+/* 描边按钮：浅灰边框更接近参考稿 */
+.v-btn--variant-outlined {
+  border-color: #dadce0 !important;
+  border-width: 1px !important;
+  color: #202124 !important;
+}
+
+.v-btn--variant-outlined .v-btn__overlay {
+  opacity: 0;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

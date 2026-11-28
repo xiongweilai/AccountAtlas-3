@@ -1,0 +1,29 @@
+{
+  "name": "account-atlas-3",
+  "private": true,
+  "version": "3.0.0-p0",
+  "type": "module",
+  "description": "Account Atlas 3 — 个人数字身份与应用关系管理中心",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5174"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@mdi/js": "^7.4.47",
+    "@noble/hashes": "^2.4.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "pinia": "^2.2.4",
+    "vue": "^3.5.11",
+    "vue-router": "^4.4.5",
+    "vuetify": "^3.7.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.1.4",
+    "sass": "^1.108.2",
+    "typescript": "^5.6.2",
+    "vite": "^5.4.8",
+    "vite-plugin-vuetify": "^2.1.3"
+  }
+}

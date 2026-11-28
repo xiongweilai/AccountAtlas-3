@@ -1,0 +1,256 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ACCOUNT_USAGE_LABEL,
+  REGISTER_LABEL,
+  createAccount,
+  deleteSoftware,
+  getSoftware,
+  listAccounts,
+  listSoftwareEmails,
+  type AccountRow,
+  type EmailRow,
+  type RegisterStatus,
+  type SoftwareRow
+} from '../lib/api'
+
+const route = useRoute()
+const router = useRouter()
+const id = String(route.params.id)
+
+const software = ref<SoftwareRow | null>(null)
+const accounts = ref<AccountRow[]>([])
+const softwareEmails = ref<{ email: EmailRow; count: number }[]>([])
+const loading = ref(true)
+const dialog = ref(false)
+const busy = ref(false)
+const error = ref('')
+const snack = ref({ show: false, text: '' })
+
+const form = ref({
+  nickname: '',
+  username: '',
+  login_method: '',
+  register_status: 'not_planned' as RegisterStatus,
+  usage_status: 'active' as 'active' | 'paused' | 'invalid' | 'archived'
+})
+
+const completed = computed(() => accounts.value.filter((a) => a.register_status === 'completed').length)
+const incomplete = computed(() => accounts.value.length - completed.value)
+
+async function load() {
+  loading.value = true
+  try {
+    software.value = await getSoftware(id)
+    accounts.value = await listAccounts(id)
+    softwareEmails.value = await listSoftwareEmails(id)
+  } catch (e) {
+    show(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+function show(e: unknown) {
+  snack.value = { show: true, text: e instanceof Error ? e.message : '操作失败' }
+}
+
+function openAdd() {
+  form.value = { nickname: '', username: '', login_method: '', register_status: 'not_planned', usage_status: 'active' }
+  error.value = ''
+  dialog.value = true
+}
+
+async function submit() {
+  error.value = ''
+  if (!form.value.nickname.trim()) {
+    error.value = '账号名称不能为空'
+    return
+  }
+  busy.value = true
+  try {
+    const row = await createAccount(id, form.value)
+    dialog.value = false
+    await load()
+    router.push(`/accounts/${row.id}`)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function removeSoftware() {
+  if (!software.value) return
+  if (!window.confirm(`删除软件「${software.value.name}」？下面的 ${accounts.value.length} 个账号不会一起删除。`)) return
+  try {
+    await deleteSoftware(id)
+    router.replace('/software')
+  } catch (e) {
+    show(e)
+  }
+}
+
+function openSite() {
+  const url = software.value?.official_url || software.value?.signup_url
+  if (url) window.open(url, '_blank', 'noopener')
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="aa-page">
+    <div class="d-flex align-center mb-3">
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <span class="text-body-2 font-weight-medium mx-auto" style="color: var(--aa-text-2)">软件详情</span>
+      <v-btn icon="mdi-delete-outline" variant="text" size="small" class="aa-icon-muted" @click="removeSoftware" />
+    </div>
+
+    <v-card v-if="loading" class="pa-6 text-center"><v-progress-circular indeterminate size="26" /></v-card>
+
+    <template v-else-if="software">
+      <v-card class="pa-5 mb-4">
+        <div class="d-flex">
+          <v-avatar size="56" color="#F2F2F5" rounded="lg">
+            <span class="text-h6 font-weight-bold" style="color: #6e6e73">{{ software.name.slice(0, 1).toUpperCase() }}</span>
+          </v-avatar>
+          <div class="ms-4 flex-grow-1" style="min-width: 0">
+            <div class="aa-software-name">{{ software.name }}</div>
+            <div class="aa-subtitle mt-1">{{ software.category || '未分类' }}</div>
+            <div class="d-flex mt-2" style="gap: 6px">
+              <v-chip size="small" class="aa-chip-ok">已登记</v-chip>
+              <v-chip size="small" class="aa-chip">{{ accounts.length }} 个账号</v-chip>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex mt-4" style="gap: 10px">
+          <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-open-in-new" :disabled="!software.official_url" @click="openSite">
+            打开官网
+          </v-btn>
+          <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-plus" @click="openAdd">添加账号</v-btn>
+        </div>
+      </v-card>
+
+      <div class="d-flex mb-4" style="gap: 10px">
+        <v-card class="pa-4 flex-grow-1">
+          <div class="aa-big-number">{{ accounts.length }}</div>
+          <div class="aa-big-label">账号总数</div>
+        </v-card>
+        <v-card class="pa-4 flex-grow-1">
+          <div class="aa-big-number">{{ completed }}</div>
+          <div class="aa-big-label">已完成</div>
+        </v-card>
+        <v-card class="pa-4 flex-grow-1">
+          <div class="aa-big-number">{{ incomplete }}</div>
+          <div class="aa-big-label">待完善</div>
+        </v-card>
+      </div>
+
+      <div class="d-flex align-center mb-2">
+        <h2 class="aa-h2">我的账号</h2>
+        <v-spacer />
+        <span class="aa-subtitle">按最近编辑排序</span>
+      </div>
+
+      <v-card v-if="accounts.length" class="mb-4">
+        <v-list>
+          <template v-for="(a, i) in accounts" :key="a.id">
+            <v-list-item @click="router.push(`/accounts/${a.id}`)">
+              <template #prepend>
+                <v-avatar size="40" color="#F2F2F5">
+                  <v-icon icon="mdi-account-outline" size="18" style="color: #6e6e73" />
+                </v-avatar>
+              </template>
+              <v-list-item-title>{{ a.nickname }}</v-list-item-title>
+              <v-list-item-subtitle>{{ a.username || '未填写用户标识' }}</v-list-item-subtitle>
+              <template #append>
+                <v-chip
+                  size="small"
+                  :class="a.register_status === 'completed' ? 'aa-chip-ok' : 'aa-chip-warn'"
+                >
+                  {{ a.register_status === 'completed' ? ACCOUNT_USAGE_LABEL[a.usage_status] : '待完善' }}
+                </v-chip>
+                <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" class="ms-2" />
+              </template>
+            </v-list-item>
+            <v-divider v-if="i < accounts.length - 1" class="ms-16" />
+          </template>
+        </v-list>
+      </v-card>
+
+      <v-card v-else class="mb-4">
+        <div class="aa-empty">
+          <div class="aa-empty-icon"><v-icon icon="mdi-account-plus-outline" size="24" /></div>
+          <div class="aa-empty-title">这个软件还没有账号</div>
+          <div class="aa-empty-desc">一个软件可以拥有多个独立账号，登录身份与安全资料互不影响。</div>
+          <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" class="mt-4" @click="openAdd">添加账号</v-btn>
+        </div>
+      </v-card>
+
+      <v-card class="pa-4 mb-4">
+        <div class="d-flex align-center mb-2">
+          <v-icon icon="mdi-email-outline" size="20" class="me-2" style="color: #6e6e73" />
+          <span class="text-body-1 font-weight-bold">关联邮箱</span>
+          <v-spacer />
+          <span class="aa-subtitle">{{ softwareEmails.length }} 个</span>
+        </div>
+        <v-divider class="mb-1" />
+        <div v-if="softwareEmails.length">
+          <div v-for="(e, i) in softwareEmails" :key="e.email.id" class="d-flex align-center py-3" :style="i < softwareEmails.length - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
+            <v-avatar size="34" color="#F2F2F5" class="me-3">
+              <v-icon icon="mdi-email-outline" size="16" style="color: #6e6e73" />
+            </v-avatar>
+            <div class="flex-grow-1" style="min-width: 0">
+              <div class="text-body-2 font-weight-medium" style="word-break: break-all">{{ e.email.address }}</div>
+              <div class="aa-subtitle">关联 {{ e.count }} 个账号</div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="aa-subtitle py-3">还没有邮箱关联。到账号详情页建立登录 / 绑定 / 恢复关系。</div>
+      </v-card>
+
+      <v-card class="pa-4">
+        <div class="d-flex align-center">
+          <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: #6e6e73" />
+          <span class="text-body-1 font-weight-bold">注册与维护</span>
+          <v-spacer />
+          <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" />
+        </div>
+        <v-divider class="my-3" />
+        <div class="aa-subtitle">注册状态、账号备注与最近维护时间会汇总在这里。</div>
+      </v-card>
+    </template>
+
+    <v-dialog v-model="dialog" persistent>
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加账号</v-card-title>
+        <v-card-text class="px-5">
+          <v-text-field v-model="form.nickname" label="账号名称" placeholder="主账号 / 工作账号" autofocus />
+          <v-text-field v-model="form.username" label="用户标识" placeholder="用户名 / 邮箱 / 用户 ID" />
+          <v-text-field v-model="form.login_method" label="登录方式" placeholder="邮箱密码 / Google / Apple" />
+          <v-select
+            v-model="form.register_status"
+            label="注册状态"
+            :items="Object.entries(REGISTER_LABEL).map(([value, title]) => ({ value, title }))"
+          />
+          <v-select
+            v-model="form.usage_status"
+            label="使用状态"
+            :items="Object.entries(ACCOUNT_USAGE_LABEL).map(([value, title]) => ({ value, title }))"
+          />
+          <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="dialog = false">取消</v-btn>
+          <v-btn color="primary" :loading="busy" @click="submit">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>
+  </div>
+</template>

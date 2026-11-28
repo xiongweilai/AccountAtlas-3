@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { createSoftware, deleteSoftware, listSoftware, type SoftwareRow } from '../lib/api'
+
+const rows = ref<SoftwareRow[]>([])
+const loading = ref(true)
+const dialog = ref(false)
+const busy = ref(false)
+const error = ref('')
+const snack = ref({ show: false, text: '' })
+const form = ref({ name: '', category: '', official_url: '', signup_url: '' })
+
+async function load() {
+  loading.value = true
+  try {
+    rows.value = await listSoftware()
+  } catch (e) {
+    show(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+function show(e: unknown) {
+  snack.value = { show: true, text: e instanceof Error ? e.message : '操作失败' }
+}
+
+function openAdd() {
+  form.value = { name: '', category: '', official_url: '', signup_url: '' }
+  error.value = ''
+  dialog.value = true
+}
+
+async function submit() {
+  error.value = ''
+  if (!form.value.name.trim()) {
+    error.value = '软件名称不能为空'
+    return
+  }
+  busy.value = true
+  try {
+    await createSoftware(form.value)
+    dialog.value = false
+    await load()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function remove(row: SoftwareRow) {
+  if (!window.confirm(`删除软件「${row.name}」？它下面的账号不会被级联删除。`)) return
+  try {
+    await deleteSoftware(row.id)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+const route = useRoute()
+const router = useRouter()
+
+onMounted(async () => {
+  await load()
+  if (route.query.new === '1') openAdd()
+})
+
+watch(
+  () => route.query.new,
+  (v) => {
+    if (v === '1') openAdd()
+  }
+)
+</script>
+
+<template>
+  <div class="aa-page">
+    <header class="d-flex align-center mb-5">
+      <div class="flex-grow-1">
+        <h1 class="text-h5 font-weight-bold mb-1">软件</h1>
+        <p class="aa-subtitle mb-0">{{ rows.length }} 个软件 · 一个软件可有多个账号</p>
+      </div>
+      <v-btn icon="mdi-plus" color="primary" size="small" elevation="2" @click="openAdd" />
+    </header>
+
+    <v-card v-if="loading">
+      <v-card-text class="d-flex justify-center py-10"><v-progress-circular indeterminate size="26" /></v-card-text>
+    </v-card>
+
+    <v-card v-else-if="rows.length">
+      <v-list>
+        <template v-for="(row, i) in rows" :key="row.id">
+          <v-list-item @click="router.push(`/software/${row.id}`)">
+            <template #prepend>
+              <v-avatar size="40" color="#F2F2F5">
+                <span class="text-body-2 font-weight-bold" style="color: #6e6e73">{{ row.name.slice(0, 1).toUpperCase() }}</span>
+              </v-avatar>
+            </template>
+            <v-list-item-title>{{ row.name }}</v-list-item-title>
+            <v-list-item-subtitle>{{ row.category || '未分类' }}{{ row.official_url ? ' · ' + row.official_url : '' }}</v-list-item-subtitle>
+            <template #append>
+              <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" />
+            </template>
+          </v-list-item>
+          <v-divider v-if="i < rows.length - 1" class="ms-16" />
+        </template>
+      </v-list>
+    </v-card>
+
+    <v-card v-else>
+      <div class="aa-empty">
+        <div class="aa-empty-icon"><v-icon icon="mdi-apps" size="24" /></div>
+        <div class="aa-empty-title">还没有登记软件</div>
+        <div class="aa-empty-desc">可以先建软件条目，账号按四步流程再登记。</div>
+        <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" class="mt-4" @click="openAdd">添加软件</v-btn>
+      </div>
+    </v-card>
+
+    <v-dialog v-model="dialog" persistent>
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加软件</v-card-title>
+        <v-card-text class="px-5">
+          <v-text-field v-model="form.name" label="软件名称" placeholder="Cloudflare / ChatGPT" autofocus />
+          <v-text-field v-model="form.category" label="分类" placeholder="云服务 / AI / 开发工具" />
+          <v-text-field v-model="form.official_url" label="官方网站" placeholder="https://" />
+          <v-text-field v-model="form.signup_url" label="注册入口" placeholder="https://" />
+          <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="dialog = false">取消</v-btn>
+          <v-btn color="primary" :loading="busy" @click="submit">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>
+  </div>
+</template>
