@@ -1684,6 +1684,39 @@ async function main() {
   check('触摸截图已保存', Boolean(await shot('touch-settings')))
 
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, session)
+
+  /* 24. 点击目标尺寸（WCAG 2.2 AA 2.5.8：≥24×24 CSS px） */
+  console.log('\n24. 点击目标尺寸')
+  const targetSizes = []
+  for (const [hash, label] of [
+    ['#/', '首页'],
+    ['#/emails', '邮箱'],
+    ['#/relations', '关联中心'],
+    ['#/settings', '设置'],
+    ['#/vault', '保险库'],
+    ['#/trash', '回收站']
+  ]) {
+    await goto(hash)
+    await sleep(900)
+    const small = await evaluate(`(() => {
+      const sel = 'button, a[href], input:not([type="hidden"]), select, textarea'
+      const out = []
+      for (const el of document.querySelectorAll(sel)) {
+        if (!el.getClientRects().length) continue
+        if (el.hasAttribute('disabled')) continue
+        const cs = getComputedStyle(el)
+        if (cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue
+        const r = el.getBoundingClientRect()
+        if (!r.width || !r.height) continue
+        if (r.width < 24 || r.height < 24) {
+          out.push(Math.round(r.width) + 'x' + Math.round(r.height) + ' ' + (el.getAttribute('aria-label') || (el.innerText || '').trim().slice(0, 12) || el.tagName))
+        }
+      }
+      return out
+    })()`)
+    targetSizes.push({ label, small })
+    check(`${label} 点击目标均 ≥24×24`, small.length === 0, small.length ? small.slice(0, 5).join(' | ') : '全部达标')
+  }
 }
 
 /* ---------------- 收尾 ---------------- */

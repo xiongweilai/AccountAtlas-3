@@ -428,6 +428,12 @@ body {
   line-height: 1.35;
 }
 
+/* 视图切换这类图标按钮组在 compact 密度下会被压到 20px 宽，
+   低于 WCAG 2.2 AA 的最小点击目标 24×24，这里统一兜底。 */
+.v-btn-toggle .v-btn.v-btn--icon {
+  min-width: 40px !important;
+}
+
 /* 屏幕阅读器专用：视觉上不可见，但仍进入无障碍树。
    用于那些视觉上由其他元素承担标题作用的页面（保险库、搜索）。 */
 .aa-sr-only {
