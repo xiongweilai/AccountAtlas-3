@@ -176,7 +176,13 @@ async function main() {
         if (alertText) break
       }
       check('失败时给出提示', Boolean(alertText), alertText.slice(0, 80))
-      check('提示是可读的（不含原始 JS 异常）', Boolean(alertText) && !/TypeError|undefined|\[object/i.test(alertText), alertText.slice(0, 80))
+      // 只断言「不含 TypeError」是不够的：英文原文也能通过。
+      // 界面是中文的，提示里必须出现中文，否则说明 friendlyError 的映射没生效。
+      check(
+        '提示是中文且不含原始 JS 异常',
+        Boolean(alertText) && /[\u4e00-\u9fa5]/.test(alertText) && !/TypeError|undefined|\[object/i.test(alertText),
+        alertText.slice(0, 80)
+      )
 
       const stillAlive = await evaluate(`Boolean(document.getElementById('app') && document.getElementById('app').children.length)`)
       check('提交后页面未崩溃', Boolean(stillAlive))

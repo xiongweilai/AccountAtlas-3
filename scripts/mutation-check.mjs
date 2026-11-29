@@ -43,6 +43,26 @@ const cases = [
     suite: 'test:contrast'
   },
   {
+    name: '认证错误不再翻译成中文（friendlyError 映射失效）',
+    file: 'src/lib/errors.ts',
+    mutate: (t) => t.replace("[/invalid login credentials/i, '邮箱或密码不正确'],", "[/invalid login credentials/i, 'Invalid login credentials'],"),
+    // 这个套件测的是构建产物：改完源码必须重建，否则变异根本没进入被测对象
+    rebuild: true,
+    suite: 'test:degraded'
+  },
+  {
+    name: '少登记一个图标（界面会出现问号）',
+    file: 'src/plugins/icons.ts',
+    mutate: (t) => t.replace("  'mdi-plus': mdiPlus,", ''),
+    suite: 'test:icons'
+  },
+  {
+    name: '新增一个无人调用的导出（死代码）',
+    file: 'src/lib/api.ts',
+    mutate: (t) => t + '\nexport function mutationProbe(): number { return 1 }\n',
+    suite: 'test:deadcode'
+  },
+  {
     name: '迁移文件删掉一列（schema 漂移）',
     file: 'supabase/migrations/0002_account_login_method.sql',
     mutate: (t) => t.replace(/ALTER TABLE[^;]*ADD COLUMN[^;]*;/i, '-- 故意删除：变异检查'),
@@ -64,9 +84,11 @@ for (const c of cases) {
   let restored = null
   try {
     fs.writeFileSync(full, mutated, 'utf8')
+    if (c.rebuild) run('build')
     planted = run(c.suite)
   } finally {
     fs.writeFileSync(full, original, 'utf8')
+    if (c.rebuild) run('build')
   }
   restored = run(c.suite)
 
