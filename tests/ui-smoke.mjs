@@ -2036,7 +2036,11 @@ async function cleanup() {
   }
 }
 
+let completed = false
 main()
+  .then(() => {
+    completed = true
+  })
   .catch((e) => {
     console.error('\n界面冒烟中断:', e instanceof Error ? e.message : e)
     failed++
@@ -2046,9 +2050,18 @@ main()
     console.log(`\n${'='.repeat(52)}`)
     console.log(`PASS ${results.length - failed} / ${results.length}${failed ? `   FAIL ${failed}` : ''}`)
     console.log('='.repeat(52))
+    if (!completed) {
+      // 运行中断（网络/浏览器问题）：绝不覆盖上一次的完整结果，另写一份标记
+      fs.writeFileSync(
+        path.join(REPO, 'tests', 'ui-aborted.json'),
+        JSON.stringify({ at: new Date().toISOString(), reason: '运行中断', assertions: results.length }, null, 2)
+      )
+      console.log('本次运行未完成，未覆盖 ui-last-run.json（保留上一次完整结果）')
+      process.exit(2)
+    }
     fs.writeFileSync(
       path.join(REPO, 'tests', 'ui-last-run.json'),
-      JSON.stringify({ at: new Date().toISOString(), app: APP, pass: results.length - failed, fail: failed, results }, null, 2)
+      JSON.stringify({ at: new Date().toISOString(), pass: results.length - failed, fail: failed, results }, null, 2)
     )
     process.exit(failed ? 1 : 0)
   })

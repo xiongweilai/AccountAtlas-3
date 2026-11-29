@@ -99,6 +99,29 @@ function main() {
     }
   }
 
+  console.log('\n1.6 没有「运行中断」的未处理标记')
+  // 崩溃的运行会写 *-aborted.json 而不覆盖 last-run.json。
+  // 如果中断标记比结果文件新，说明当前比对的是更早的结果——必须报出来，
+  // 否则文档会拿陈旧数字自我背书。
+  for (const suite of SUITES) {
+    const abortedPath = path.join(REPO, 'tests', suite.file.replace('-last-run.json', '-aborted.json'))
+    if (!fs.existsSync(abortedPath)) continue
+    const runPath = path.join(REPO, 'tests', suite.file)
+    const runTime = fs.existsSync(runPath) ? fs.statSync(runPath).mtimeMs : 0
+    const abortedTime = fs.statSync(abortedPath).mtimeMs
+    let at = ''
+    try {
+      at = JSON.parse(fs.readFileSync(abortedPath, 'utf8')).at ?? ''
+    } catch {
+      at = ''
+    }
+    check(
+      `${suite.key} 最近一次运行是完整的`,
+      abortedTime < runTime,
+      abortedTime >= runTime ? `上次运行中断于 ${at}，当前比对的是更早的结果` : ''
+    )
+  }
+
   console.log('\n2. 图标守卫按图标数量核对')
   const iconsRun = readRun('icons-last-run.json')
   if (!iconsRun) {

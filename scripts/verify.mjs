@@ -81,6 +81,35 @@ function interesting(output) {
     .filter((l) => l.trim() && keep.some((re) => re.test(l)))
 }
 
+/**
+ * 后端（Supabase）是否可达。
+ *
+ * 这台机器上出现过「GitHub 能连、Cloudflare 网段全超时」的情况：
+ * 那不是产品故障，而是网络环境问题。两者必须区分开，否则会产出假红，
+ * 让"证据"失去意义。
+ */
+async function backendReachable() {
+  const envFile = path.join(REPO, '.env')
+  if (!fs.existsSync(envFile)) return { ok: false, detail: '缺少 .env' }
+  const map = {}
+  for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Za-z_]\w*)=(.*)$/.exec(line.trim())
+    if (m) map[m[1]] = m[2].trim()
+  }
+  const url = map.VITE_SUPABASE_URL
+  const key = map.VITE_SUPABASE_ANON_KEY
+  if (!url || !key) return { ok: false, detail: '缺少 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY' }
+  try {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 8000)
+    const r = await fetch(`${url}/rest/v1/`, { headers: { apikey: key }, signal: ctrl.signal })
+    clearTimeout(timer)
+    return { ok: r.ok || r.status === 404, detail: `HTTP ${r.status}` }
+  } catch (e) {
+    return { ok: false, detail: `连接超时或被阻断（${e instanceof Error ? e.message : String(e)}）` }
+  }
+}
+
 async function serverUp() {
   try {
     const ctrl = new AbortController()
@@ -189,6 +218,21 @@ async function pipeline(title) {
 
   const env = { ...process.env, AA_APP_URL: `${BASE_URL}/` }
 
+  const backend = await backendReachable()
+  if (!backend.ok) {
+    log(`  后端不可达（${backend.detail}）——这是环境问题，不是产品缺陷`)
+    log('  跳过依赖真实数据库的套件（test:schema / test:e2e / test:ui / test:a11y），只跑本地可判定的套件')
+    for (const s of ['test:icons', 'test:totp', 'test:sheet', 'test:contrast', 'test:deadcode']) {
+      const r = runNpm(s, env)
+      interesting(r.out).forEach((l) => log('  ' + l))
+      record(s, r.ok, `exit ${r.code}`)
+    }
+    skipped.push('test:schema', 'test:e2e', 'test:ui', 'test:a11y')
+    envUnavailable = true
+    return steps
+  }
+  log(`  后端可达（${backend.detail}）`)
+
   log(`\n[4/8] test:all（图标 / TOTP / 解析 / schema / 对比度 / 死代码 / 数据面）`)
   {
     const r = runNpm('test:all', env)
@@ -218,6 +262,8 @@ async function pipeline(title) {
 }
 
 let childRef = null
+const skipped = []
+let envUnavailable = false
 
 async function main() {
   log(`Account Atlas 3 · 一键验证${TWICE ? '（连跑两遍）' : ''}  ${new Date().toLocaleString('sv-SE')}`)
@@ -253,12 +299,14 @@ function finish(steps) {
   log(`总结：${steps.length - failed.length}/${steps.length} 项通过`)
   for (const s of steps) log(`  ${s.ok ? 'PASS' : 'FAIL'}  ${s.name}${s.detail ? '  — ' + s.detail : ''}`)
   if (failed.length) log(`\n失败项：${failed.map((f) => f.name).join(', ')}`)
+  if (skipped.length) log(`\n因后端不可达而跳过：${skipped.join(', ')}（这些套件本次未被验证，不代表通过）`)
   log(`\n日志：${path.relative(REPO, LOG_PATH)}`)
 
   fs.mkdirSync(path.dirname(LOG_PATH), { recursive: true })
   fs.writeFileSync(LOG_PATH, lines.join('\r\n') + '\r\n', 'utf8')
   if (childRef) childRef.kill()
-  process.exit(failed.length ? 1 : 0)
+  // 退出码约定：0 全通过 / 1 真失败 / 2 环境不可用（后端不可达，未能完整验证）
+  process.exit(failed.length ? 1 : envUnavailable ? 2 : 0)
 }
 
 main().catch((e) => {

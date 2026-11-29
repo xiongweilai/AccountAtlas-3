@@ -310,7 +310,11 @@ async function main() {
   }
 }
 
+let completed = false
 main()
+  .then(() => {
+    completed = true
+  })
   .catch((e) => {
     console.error('\n无障碍审计中断:', e instanceof Error ? e.message : e)
     failed++
@@ -319,6 +323,15 @@ main()
     console.log(`\n${'='.repeat(52)}`)
     console.log(`PASS ${results.length - failed} / ${results.length}${failed ? `   FAIL ${failed}` : ''}`)
     console.log('='.repeat(52))
+    if (!completed) {
+      // 运行中断（网络/浏览器问题）：绝不覆盖上一次的完整结果，另写一份标记
+      fs.writeFileSync(
+        path.join(REPO, 'tests', 'a11y-aborted.json'),
+        JSON.stringify({ at: new Date().toISOString(), reason: '运行中断', assertions: results.length }, null, 2)
+      )
+      console.log('本次运行未完成，未覆盖 a11y-last-run.json（保留上一次完整结果）')
+      process.exit(2)
+    }
     fs.writeFileSync(
       path.join(REPO, 'tests', 'a11y-last-run.json'),
       JSON.stringify({ at: new Date().toISOString(), pass: results.length - failed, fail: failed, results }, null, 2)
