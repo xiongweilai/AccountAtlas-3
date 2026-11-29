@@ -270,6 +270,8 @@ async function main() {
         const sel = 'button, a[href], input:not([type="hidden"]), select, textarea'
         return [...document.querySelectorAll(sel)]
           .filter((e) => e.getClientRects().length && !e.hasAttribute('disabled'))
+          // 加载中的按钮会被框架临时设为不可聚焦，属过渡态，不算缺陷
+          .filter((e) => !e.classList.contains('v-btn--loading'))
           .filter((e) => {
             const t = e.getAttribute('tabindex')
             return t !== null && Number(t) < 0

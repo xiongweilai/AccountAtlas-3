@@ -1370,9 +1370,14 @@ async function main() {
     return 'ok'
   })()`)
   check('点删除邮箱（定位到目标行）', clickedEmailDelete === 'ok', String(clickedEmailDelete))
-  await sleep(2000)
+  // 软删除是异步写库：轮询等待，不靠固定延时（连跑时负载高，固定延时会翻车）
+let afterEmail = { data: [] }
+for (let i = 0; i < 30; i++) {
+  await sleep(400)
+  afterEmail = await rest('GET', `emails?select=id,deleted_at&id=eq.${emD.id}`, { token })
+  if (Array.isArray(afterEmail.data) && afterEmail.data[0]?.deleted_at) break
+}
 
-  const afterEmail = await rest('GET', `emails?select=id,deleted_at&id=eq.${emD.id}`, { token })
   check(
     '邮箱已软删除',
     Array.isArray(afterEmail.data) && afterEmail.data.length === 1 && afterEmail.data[0].deleted_at !== null
@@ -1860,7 +1865,12 @@ async function main() {
 
   if (tplRow) {
     await goto(`#/software/${tplRow.id}`)
-    await sleep(1400)
+    // 详情页要等"软件 + 模板"两次请求回来，轮询等卡片出现再断言
+for (let i = 0; i < 30; i++) {
+  const ready = await evaluate(`Boolean(document.querySelector('[data-testid="template-guide-detail"]'))`)
+  if (ready) break
+  await sleep(400)
+}
     const detailGuide = await evaluate(`(() => {
       const card = document.querySelector('[data-testid="template-guide-detail"]')
       return card ? (card.innerText || '') : ''
