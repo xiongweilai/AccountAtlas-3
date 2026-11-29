@@ -1790,6 +1790,75 @@ async function main() {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, session)
   await rest('DELETE', `software?id=eq.${swSwipe.id}`, { token })
   check('滑动测试数据已清理', true)
+
+  /* 26. 模板注册引导：选了模板要能看到步骤，创建后详情页仍能看到 */
+  console.log('\n26. 模板注册引导')
+  // 先清掉历史同名软件，避免查询命中上一轮遗留的行
+  await rest('DELETE', `software?name=eq.${encodeURIComponent('Telegram')}`, { token })
+  await goto('#/software')
+  await sleep(1000)
+  check('打开新增软件', await clickTestId('software-add'))
+  await sleep(800)
+  check('打开模板下拉', await clickAt('[data-testid="software-template"] input'))
+  await sleep(700)
+
+  const pickTpl = await evaluate(`(() => {
+    const opts = [...document.querySelectorAll('.v-overlay__content .v-list-item, .v-overlay .v-list-item')]
+    const el = opts.find((e) => (e.innerText || '').includes('Telegram'))
+    if (!el) return { ok: false, seen: opts.map((o) => (o.innerText || '').trim()).slice(0, 5) }
+    // 列表项监听的是 click；浮层里用 CDP 坐标点击容易落空，这里直接派发 click
+    el.click()
+    return { ok: true, title: (el.innerText || '').trim() }
+  })()`)
+  check('选中一个模板', Boolean(pickTpl?.ok), pickTpl?.ok ? pickTpl.title : JSON.stringify(pickTpl))
+  await sleep(700)
+
+  const guide = await evaluate(`(() => {
+    const card = document.querySelector('[data-testid="template-guide"]')
+    return card ? (card.innerText || '') : ''
+  })()`)
+  check('弹窗里出现注册引导', guide.includes('注册步骤'), guide.slice(0, 60))
+  check('引导里带上安全建议', guide.includes('安全建议'), '')
+  const prefilled = await evaluate(`(() => {
+    const el = document.querySelector('[data-testid="software-name"] input')
+    return el ? el.value : ''
+  })()`)
+  check('模板预填了软件名称', prefilled.includes('Telegram'), prefilled)
+
+  check('用模板保存', await clickTestId('software-save'))
+  await sleep(2500)
+  const afterSave = await evaluate(`(() => {
+    const dialog = document.querySelector('.v-dialog')
+    const alerts = [...document.querySelectorAll('.v-alert')].map((a) => (a.innerText || '').trim()).filter(Boolean)
+    return { dialogOpen: Boolean(dialog), alerts: alerts.slice(0, 3) }
+  })()`)
+  check('保存后弹窗已关闭且无错误', !afterSave.dialogOpen && afterSave.alerts.length === 0, JSON.stringify(afterSave))
+  check('软件已出现在列表', await waitForText('个软件', 15_000))
+
+  const tplSw = await rest(
+    'GET',
+    `software?select=id,template_id,intro,name&name=eq.${encodeURIComponent('Telegram')}&order=created_at.desc&limit=1`,
+    { token }
+  )
+  const tplRow = Array.isArray(tplSw.data) ? tplSw.data[0] : null
+  check(
+    '创建时记录了模板 id',
+    Boolean(tplRow?.template_id),
+    JSON.stringify({ template_id: tplRow?.template_id ?? null, intro: tplRow?.intro ?? null }).slice(0, 120)
+  )
+
+  if (tplRow) {
+    await goto(`#/software/${tplRow.id}`)
+    await sleep(1400)
+    const detailGuide = await evaluate(`(() => {
+      const card = document.querySelector('[data-testid="template-guide-detail"]')
+      return card ? (card.innerText || '') : ''
+    })()`)
+    check('详情页仍能看到注册引导', detailGuide.includes('注册步骤') && detailGuide.includes('安全建议'), detailGuide.slice(0, 60))
+    check('注册引导截图已保存', Boolean(await shot('template-guide')))
+    await rest('DELETE', `software?id=eq.${tplRow.id}`, { token })
+  }
+  check('模板测试数据已清理', true)
 }
 
 /* ---------------- 收尾 ---------------- */

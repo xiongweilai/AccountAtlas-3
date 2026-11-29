@@ -8,12 +8,15 @@ import {
   createAccount,
   deleteSoftware,
   getSoftware,
+  getTemplate,
   listAccounts,
   listSoftwareEmails,
+  toLines,
   type AccountRow,
   type EmailRow,
   type RegisterStatus,
-  type SoftwareRow
+  type SoftwareRow,
+  type SoftwareTemplateRow
 } from '../lib/api'
 
 const route = useRoute()
@@ -21,6 +24,7 @@ const router = useRouter()
 const id = String(route.params.id)
 
 const software = ref<SoftwareRow | null>(null)
+const template = ref<SoftwareTemplateRow | null>(null)
 const accounts = ref<AccountRow[]>([])
 const softwareEmails = ref<{ email: EmailRow; count: number }[]>([])
 const loading = ref(true)
@@ -44,6 +48,8 @@ async function load() {
   loading.value = true
   try {
     software.value = await getSoftware(id)
+    // 从模板创建时，把当时的注册引导一并带回来展示（模板被删也不影响主流程）
+    template.value = software.value?.template_id ? await getTemplate(software.value.template_id) : null
     accounts.value = await listAccounts(id)
     softwareEmails.value = await listSoftwareEmails(id)
   } catch (e) {
@@ -141,6 +147,35 @@ onMounted(load)
           </v-btn>
           <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-plus" data-testid="account-add" @click="openAdd">添加账号</v-btn>
         </div>
+      </v-card>
+
+      <v-card v-if="template" class="pa-4 mb-4" data-testid="template-guide-detail">
+        <div class="d-flex align-center mb-2">
+          <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
+          <span class="text-body-1 font-weight-bold">注册引导</span>
+          <v-spacer />
+          <v-chip size="x-small" class="aa-chip">{{ template.name }}</v-chip>
+        </div>
+        <v-divider class="mb-3" />
+        <div v-if="template.description" class="aa-subtitle mb-2">{{ template.description }}</div>
+        <template v-if="toLines(template.prerequisites).length">
+          <div class="aa-subtitle">需要先准备</div>
+          <ul class="aa-guide-list mb-2">
+            <li v-for="(p, i) in toLines(template.prerequisites)" :key="'p' + i">{{ p }}</li>
+          </ul>
+        </template>
+        <template v-if="toLines(template.registration_steps).length">
+          <div class="aa-subtitle">注册步骤</div>
+          <ol class="aa-guide-list mb-2">
+            <li v-for="(s, i) in toLines(template.registration_steps)" :key="'s' + i">{{ s }}</li>
+          </ol>
+        </template>
+        <template v-if="toLines(template.security_guidance).length">
+          <div class="aa-subtitle">安全建议</div>
+          <ul class="aa-guide-list">
+            <li v-for="(g, i) in toLines(template.security_guidance)" :key="'g' + i">{{ g }}</li>
+          </ul>
+        </template>
       </v-card>
 
       <div class="d-flex mb-4" style="gap: 10px">

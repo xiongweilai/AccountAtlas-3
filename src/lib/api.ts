@@ -27,6 +27,7 @@ export interface SoftwareRow {
   official_url: string
   signup_url: string
   intro: string
+  template_id: string | null
   created_at: number
   updated_at: number
 }
@@ -125,6 +126,9 @@ export async function createSoftware(input: {
   category?: string
   official_url?: string
   signup_url?: string
+  /** 从模板创建时记下来，详情页据此展示注册引导 */
+  templateId?: string | null
+  intro?: string
 }): Promise<SoftwareRow> {
   const t = now()
   const { data: userData } = await supabase.auth.getUser()
@@ -135,11 +139,12 @@ export async function createSoftware(input: {
     .from('software')
     .insert({
       user_id: userId,
+      template_id: input.templateId ?? null,
       name: input.name.trim(),
       category: input.category?.trim() ?? '',
       official_url: input.official_url?.trim() ?? '',
       signup_url: input.signup_url?.trim() ?? '',
-      intro: '',
+      intro: input.intro ?? '',
       note: '',
       tags: [],
       created_at: t,
@@ -321,15 +326,32 @@ export interface SoftwareTemplateRow {
   official_url: string
   signup_url: string
   description: string
-  registration_steps: string[]
-  prerequisites: string[]
-  security_guidance: string[]
+  // 线上数据里这两种字段有时是数组、有时是单个字符串，用 toLines() 归一
+  registration_steps: string | string[]
+  prerequisites: string | string[]
+  security_guidance: string | string[]
+}
+
+/**
+ * 把"字符串或字符串数组"归一成行数组。
+ * 模板表里同一个字段存在两种形态（历史数据不一致），不归一会在渲染时炸。
+ */
+export function toLines(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((v) => String(v)).filter(Boolean)
+  if (typeof value === 'string') return value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  return []
 }
 
 export async function listTemplates(): Promise<SoftwareTemplateRow[]> {
   const res = await supabase.from('software_templates').select('*').eq('is_active', true).order('name')
   if (res.error) throw new Error(res.error.message)
   return (res.data ?? []) as SoftwareTemplateRow[]
+}
+
+export async function getTemplate(id: string): Promise<SoftwareTemplateRow | null> {
+  const res = await supabase.from('software_templates').select('*').eq('id', id).maybeSingle()
+  if (res.error) throw new Error(res.error.message)
+  return (res.data as SoftwareTemplateRow | null) ?? null
 }
 
 export async function listAllAccounts(): Promise<AccountRow[]> {

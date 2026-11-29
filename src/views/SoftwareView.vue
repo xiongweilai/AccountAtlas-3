@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { createSoftware, deleteSoftware, listSoftware, listTemplates, type SoftwareRow, type SoftwareTemplateRow } from '../lib/api'
+import {
+  createSoftware,
+  deleteSoftware,
+  listSoftware,
+  listTemplates,
+  toLines,
+  type SoftwareRow,
+  type SoftwareTemplateRow
+} from '../lib/api'
 
 const rows = ref<SoftwareRow[]>([])
 const loading = ref(true)
@@ -13,6 +21,9 @@ const snack = ref({ show: false, text: '' })
 const form = ref({ name: '', category: '', official_url: '', signup_url: '' })
 const templates = ref<SoftwareTemplateRow[]>([])
 const templateId = ref('')
+
+/** 选中的模板：用来在弹窗里直接展示注册引导 */
+const selectedTemplate = computed(() => templates.value.find((t) => t.id === templateId.value) ?? null)
 
 function applyTemplate(id: string) {
   const t = templates.value.find((x) => x.id === id)
@@ -51,7 +62,11 @@ async function submit() {
   }
   busy.value = true
   try {
-    await createSoftware(form.value)
+    await createSoftware({
+      ...form.value,
+      templateId: templateId.value || null,
+      intro: selectedTemplate.value?.description ?? ''
+    })
     dialog.value = false
     await load()
   } catch (e) {
@@ -144,12 +159,37 @@ watch(
             :model-value="templateId"
             label="从模板开始（可选）"
             :items="templates.map((t) => ({ title: `${t.name} · ${t.category}`, value: t.id }))"
+            data-testid="software-template"
             @update:model-value="applyTemplate"
           />
           <v-text-field v-model="form.name" label="软件名称" placeholder="Cloudflare / ChatGPT" autofocus data-testid="software-name" />
           <v-text-field v-model="form.category" label="分类" placeholder="云服务 / AI / 开发工具" />
           <v-text-field v-model="form.official_url" label="官方网站" placeholder="https://" />
           <v-text-field v-model="form.signup_url" label="注册入口" placeholder="https://" />
+
+          <v-card v-if="selectedTemplate" variant="tonal" class="mt-2 pa-3" data-testid="template-guide">
+            <div class="text-body-2 font-weight-medium mb-1">注册引导 · {{ selectedTemplate.name }}</div>
+            <div v-if="selectedTemplate.description" class="aa-subtitle mb-2">{{ selectedTemplate.description }}</div>
+            <template v-if="toLines(selectedTemplate.prerequisites).length">
+              <div class="aa-subtitle">需要先准备</div>
+              <ul class="aa-guide-list mb-2">
+                <li v-for="(p, i) in toLines(selectedTemplate.prerequisites)" :key="'p' + i">{{ p }}</li>
+              </ul>
+            </template>
+            <template v-if="toLines(selectedTemplate.registration_steps).length">
+              <div class="aa-subtitle">注册步骤</div>
+              <ol class="aa-guide-list mb-2">
+                <li v-for="(s, i) in toLines(selectedTemplate.registration_steps)" :key="'s' + i">{{ s }}</li>
+              </ol>
+            </template>
+            <template v-if="toLines(selectedTemplate.security_guidance).length">
+              <div class="aa-subtitle">安全建议</div>
+              <ul class="aa-guide-list">
+                <li v-for="(g, i) in toLines(selectedTemplate.security_guidance)" :key="'g' + i">{{ g }}</li>
+              </ul>
+            </template>
+          </v-card>
+
           <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
