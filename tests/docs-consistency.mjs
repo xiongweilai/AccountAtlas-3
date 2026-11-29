@@ -86,6 +86,32 @@ function main() {
     }
   }
 
+  console.log('\n1.4 文档中任何 N/N 提及都要与最近一次运行一致')
+  // 前面的检查只看 `npm run test:X  # N/N` 这种命令行；能力表里的
+  // “→ 28/28” 之类写法是同一份事实的另一种表述，也必须受检，
+  // 否则改完计数只改一处、另一处继续撒谎。
+  for (const suite of SUITES) {
+    const run = readRun(suite.file)
+    if (!run) continue
+    const total = (run.pass ?? 0) + (run.fail ?? 0)
+    const expected = `${run.pass}/${total}`
+    for (const [name, text] of Object.entries(texts)) {
+      const lines = text.split(/\r?\n/).filter((l) => l.includes(suite.key))
+      const bad = []
+      for (const line of lines) {
+        for (const m of line.matchAll(/(\d+)\s*\/\s*(\d+)/g)) {
+          const pair = `${m[1]}/${m[2]}`
+          // 只比较分母等于该套件断言总数的片段；
+          // 否则 "1/1/1"、"2/3" 这类正文数字会被误判。
+          if (Number(m[2]) === total) {
+            if (pair !== expected) bad.push(`${pair}（应 ${expected}）`)
+          }
+        }
+      }
+      check(`${name} 里 ${suite.key} 的所有 N/N 提及都正确`, bad.length === 0, bad.slice(0, 3).join('; '))
+    }
+  }
+
   console.log('\n1.5 文档里出现的每个套件都必须在受检清单内')
   const KNOWN = new Set([...SUITES.map((s) => s.key), 'test:icons', 'test:docs', 'test:all', 'test:build'])
   for (const [name, text] of Object.entries(texts)) {

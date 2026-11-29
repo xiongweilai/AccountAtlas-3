@@ -442,7 +442,13 @@ async function main() {
   // 匿名读私有表
   const anonRead = await rest('GET', 'emails?select=id', {})
   const anonRows = Array.isArray(anonRead.data) ? anonRead.data.length : -1
-  check('匿名无令牌读不到私有表', !anonRead.ok || anonRows === 0, `HTTP ${anonRead.status} rows=${anonRows}`)
+  // 只接受两种正确结局：401/403（被拒）或 0 行（RLS 过滤）。
+  // 原来的 `!anonRead.ok` 会把 500/网络失败也当成通过。
+  check(
+    '匿名无令牌读不到私有表',
+    [401, 403].includes(anonRead.status) || anonRows === 0,
+    `HTTP ${anonRead.status} rows=${anonRows}`
+  )
 
   /* 6.5 模板库内容守卫：界面上的"注册引导"依赖这批数据，删空了功能就变空壳 */
   section('6.5 模板库内容')
@@ -482,7 +488,7 @@ async function main() {
   if (delCfg.ok) cleaned += 1
   const delBatch = await rest('DELETE', `import_batches?id=eq.${batchRow?.id}`, { token: owner.token })
   if (delBatch.ok) cleaned += 1
-  check('测试数据已清理', true, `删除 ${cleaned} 行`)
+  console.log(`  已清理 ${cleaned} 行（真实结论由下一条残留检查给出）`)
 
   const residual = expectOk('清理后复读', await rest('GET', 'software?select=id&name=like.E2E*', { token: owner.token }))
   check('无 E2E 残留业务行', Array.isArray(residual) && residual.length === 0, `rows=${residual.length}`)

@@ -1152,7 +1152,8 @@ async function main() {
     check(`768 宽 ${p.hash} 正常且无横向溢出`, rendered && box.s <= box.c + 1, `scroll=${box.s} client=${box.c}`)
   }
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, session)
-  check('视口已恢复为 390', true)
+  const vp = await evaluate(`({ w: window.innerWidth, h: window.innerHeight })`)
+  check('视口已恢复为 390×844', vp?.w === 390 && vp?.h === 844, JSON.stringify(vp))
 
   /* 15. PWA：Service Worker 注册 + 断网仍能打开 */
   console.log('\n15. PWA 与断网')
@@ -1327,7 +1328,17 @@ async function main() {
   await rest('DELETE', `accounts?id=eq.${acC.id}`, { token })
   await rest('DELETE', `software?id=eq.${swC.id}`, { token })
   await rest('DELETE', `emails?id=eq.${emC.id}`, { token })
-  check('级联测试数据已清理', true)
+  const leftCascade = await Promise.all([
+    rest('GET', `accounts?select=id&id=eq.${acC.id}`, { token }),
+    rest('GET', `software?select=id&id=eq.${swC.id}`, { token }),
+    rest('GET', `emails?select=id&id=eq.${emC.id}`, { token }),
+    rest('GET', `tags?select=id&id=eq.${tagC.id}`, { token })
+  ])
+  check(
+    '级联测试数据已清理',
+    leftCascade.every((r) => Array.isArray(r.data) && r.data.length === 0),
+    leftCascade.map((r) => r.data?.length ?? '?').join('/')
+  )
 
   /* 18. 删除邮箱的级联清理 */
   console.log('\n18. 删除邮箱的级联清理')
@@ -1399,7 +1410,16 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `accounts?id=eq.${acD.id}`, { token })
   await rest('DELETE', `software?id=eq.${swD.id}`, { token })
   await rest('DELETE', `emails?id=eq.${emD.id}`, { token })
-  check('邮箱级联测试数据已清理', true)
+  const leftEmail = await Promise.all([
+    rest('GET', `accounts?select=id&id=eq.${acD.id}`, { token }),
+    rest('GET', `software?select=id&id=eq.${swD.id}`, { token }),
+    rest('GET', `emails?select=id&id=eq.${emD.id}`, { token })
+  ])
+  check(
+    '邮箱级联测试数据已清理',
+    leftEmail.every((r) => Array.isArray(r.data) && r.data.length === 0),
+    leftEmail.map((r) => r.data?.length ?? '?').join('/')
+  )
 
   /* 19. 回收站：恢复与彻底删除 */
   console.log('\n19. 回收站')
@@ -1507,7 +1527,16 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `account_login_methods?account_id=eq.${acT.id}`, { token })
   await rest('DELETE', `software?id=eq.${swT.id}`, { token })
   await rest('DELETE', `emails?id=eq.${emT.id}`, { token })
-  check('回收站测试数据已清理', true)
+  const leftTrash = await Promise.all([
+    rest('GET', `accounts?select=id&id=eq.${acT.id}`, { token }),
+    rest('GET', `software?select=id&id=eq.${swT.id}`, { token }),
+    rest('GET', `emails?select=id&id=eq.${emT.id}`, { token })
+  ])
+  check(
+    '回收站测试数据已清理',
+    leftTrash.every((r) => Array.isArray(r.data) && r.data.length === 0),
+    leftTrash.map((r) => r.data?.length ?? '?').join('/')
+  )
 
   /* 20. 修改登录密码（用专用账号，改完即复原，不污染共用测试账号） */
   console.log('\n20. 修改登录密码')
@@ -1808,7 +1837,8 @@ for (let i = 0; i < 30; i++) {
 
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, session)
   await rest('DELETE', `software?id=eq.${swSwipe.id}`, { token })
-  check('滑动测试数据已清理', true)
+  const leftSwipe = await rest('GET', `software?select=id&id=eq.${swSwipe.id}`, { token })
+  check('滑动测试数据已清理', Array.isArray(leftSwipe.data) && leftSwipe.data.length === 0, `rows=${leftSwipe.data?.length ?? '?'}`)
 
   /* 26. 模板注册引导：选了模板要能看到步骤，创建后详情页仍能看到 */
   console.log('\n26. 模板注册引导')
@@ -1893,7 +1923,8 @@ for (let i = 0; i < 30; i++) {
     check('注册引导截图已保存', Boolean(await shot('template-guide')))
     await rest('DELETE', `software?id=eq.${tplRow.id}`, { token })
   }
-  check('模板测试数据已清理', true)
+  const leftTpl = await rest('GET', `software?select=id&name=eq.${encodeURIComponent('Telegram')}`, { token })
+  check('模板测试数据已清理', Array.isArray(leftTpl.data) && leftTpl.data.length === 0, `rows=${leftTpl.data?.length ?? '?'}`)
 
   /* 27. 新用户首次使用：从零开始，链路不能断 */
   console.log('\n27. 新用户首次使用')

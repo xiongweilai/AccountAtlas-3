@@ -23,7 +23,7 @@
 | — | **暗色模式**（跟随系统 / 浅色 / 深色，持久化，Vuetify 主题与 CSS 变量双层同步，canvas 事件重绘） | `npm run test:ui` 断言 `data-theme`、Vuetify 主题名、背景亮度、canvas 底色 | 已实现 |
 | — | **路由级代码分割**（首屏 JS 1,159 → 545 kB，gzip -55%） | 构建产物分块 + 全部路由用例仍通过 | 已实现 |
 | — | **页面切换动效**（进场淡入上浮 180ms，不加离场以免变慢；尊重 reduced-motion） | 构建 + 全部 UI 用例 | 已实现 |
-| — | **可移植部署产物**（`base:'./'` + hash 路由，子路径可用；Netlify / Vercel 配置；静态服务支持 BASE 与真实 404） | `npm run test:deploy` → 28/28（含子路径下真实渲染与 PWA 资源） | 已实现 |
+| — | **可移植部署产物**（`base:'./'` + hash 路由，子路径可用；Netlify / Vercel 配置；静态服务支持 BASE 与真实 404） | `npm run test:deploy` → 27/27（含子路径下真实渲染与 PWA 资源） | 已实现 |
 | — | **保险库全链路已实测**（创建 → Argon2id 派生出密钥 → 加密保存条目 → 校验云端只有密文 → 锁定 → 错误口令被拒 → 正确口令重建密钥并解密回读） | `npm run test:ui` 第 10 节（含 TOTP、改口令、恢复密钥、密文回收站） | 已实现 |
 | — | **多步创建链路已实测**（界面建软件 → 软件详情建账号 → 账号详情挂邮箱 → 关系落库 → 关联中心以分组出现） | `npm run test:ui` 第 11 节，跨页联动断言 | 已实现 |
 | — | **导入向导已实测**（CSV 文件上传 → 解析预览 → 自动列映射 → 落库 → 批次记录 → 整批撤销并软删除） | `npm run test:ui` 第 12 节 | 已实现 |
@@ -49,9 +49,10 @@
 | — | **点击目标尺寸达标**（WCAG 2.2 AA 2.5.8 ≥24×24）：实测发现关联中心「列表/关系图」切换按钮只有 20×36，已加最小宽度兜底；6 个页面全部达标 | `npm run test:ui` 第 24 节 | 已修复 |
 | — | **滑动不误触点击**（横向/纵向滑过可点行都不进入详情；对照组证明干净点击确实能进，负向测试不是空的） | `npm run test:ui` 第 25 节 | 已验证 |
 | — | **模板注册引导可用**（此前模板的 `prerequisites` / `registration_steps` / `security_guidance` 只存在库里，界面完全看不到——「注册引导」是死数据。现在选中模板即在弹窗展示引导，创建时记录 `template_id`，详情页持续可见；`toLines()` 兼容数组/字符串两种历史形态） | `npm run test:ui` 第 26 节（8 条） | 已修复 |
-| — | **死代码守卫**（`loadCounts()` 与 `Counts` 接口自始无人调用，首页一直用已取到的列表自己算——已删除；`parseDelimited` 改为内部函数。守卫会找出"导出但无人引用"和"注册但无入口"，已实测插入假导出会变红） | `npm run test:deadcode` → 4/4 | 已实现 |
+| — | **死代码守卫**（`loadCounts()` 与 `Counts` 接口自始无人调用，首页一直用已取到的列表自己算——已删除；`parseDelimited` 改为内部函数。守卫会找出"导出但无人引用"和"注册但无入口"，已实测插入假导出会变红） | `npm run test:deadcode` → 6/6 | 已实现 |
 | — | **新用户首次使用链路**（注册全新账号 → 首页空态有 6 个入口不是空白页 → 软件空态有添加按钮 → 建软件/邮箱/账号 → 首页计数联动 1/1/1 并派生 3 项待办；顺带确认"建完账号自动进详情"是产品有意行为） | `npm run test:ui` 第 27 节（17 条） | 已验证 |
 | — | **登录失败提示可读**（实测发现中文界面弹出英文 `Invalid login credentials`；已把常见 GoTrue 报错纳入 `friendlyError()` 映射。新增 `test:degraded`：它**不要求后端可用**，故障期照样能验证"用户看到什么"） | `npm run test:degraded` → 8/8 | 已修复 |
+| — | **清除恒真断言**（反审发现 8 条 `check(..., true)` 永远为真却计入总数，等于往覆盖率里掺水；已分别换成真实校验——视口尺寸、四张表清理结果、软件行是否真被删除。另把 `!x.ok \|\| rows===0` 这种"失败也算通过"的条件收紧为 `status ∈ {401,403} \|\| rows===0`） | `npm run test:deadcode` 新增 2 条静态守卫，实测插入假断言会变红 | 已修复 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -86,10 +87,10 @@ npm run test:totp   # 9/9
 npm run test:sheet  # 10/10
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
-npm run test:deadcode # 4/4，无"无人引用的导出"与"无入口的路由"
+npm run test:deadcode # 6/6，无死代码 / 无孤立路由 / 无恒真断言
 npm run test:degraded # 8/8，后端不可用/凭据错误时登录提示是否可读（故障期仍可跑）
-npm run test:e2e    # 33/33，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
-npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
+npm run test:e2e    # 32/32，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
+npm run test:deploy # 27/27，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
 npm run test:ui     # 286/286，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 文档里的测试计数与体积数字必须等于实际（自检项，不写死数字）
@@ -148,7 +149,7 @@ npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e�
 
 | 优先级 | 事项 |
 |---|---|
-| 高 | **部署上线**：产物与配置已就绪（`test:deploy` 28/28、`netlify.toml`、`vercel.json`），只差托管账号与凭据 |
+| 高 | **部署上线**：产物与配置已就绪（`test:deploy` 27/27、`netlify.toml`、`vercel.json`），只差托管账号与凭据 |
 | 高 | **推送到远端**：本地已提交 `9e23c07`（标签 `delivery-20261129`），领先 `origin/main` 1 个提交；推送需要仓库账号凭据 |
 | 低 | 清理 `%TEMP%\atlas3-*` 历史验证残留（约 50 个目录） |
 

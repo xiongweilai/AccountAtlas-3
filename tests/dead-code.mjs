@@ -102,6 +102,33 @@ for (const r of routes) {
 }
 check('每条路由都有入口引用', orphans.length === 0, orphans.length ? orphans.join(', ') : `${routes.length} 条路由`)
 
+/* 恒真断言守卫
+   本项目出现过 8 条 `check('...', true)` —— 它们永远不会失败，却计入断言总数，
+   等于往"覆盖率"里掺水。这里静态拦住这种写法。 */
+const tautologies = []
+for (const f of testFiles) {
+  if (f.endsWith('dead-code.mjs')) continue // 审计脚本自身含检测用的正则文本
+  const t = texts.get(f)
+  const lines = t.split(/\r?\n/)
+  lines.forEach((line, i) => {
+    if (/check\(\s*'[^']*'\s*,\s*true\b/.test(line) || /check\(\s*`[^`]*`\s*,\s*true\b/.test(line)) {
+      tautologies.push(`${path.basename(f)}:${i + 1}`)
+    }
+  })
+}
+check('没有恒真断言（check(..., true)）', tautologies.length === 0, tautologies.join(', '))
+
+const alwaysTrueCmp = []
+for (const f of testFiles) {
+  if (f.endsWith('dead-code.mjs')) continue
+  const t = texts.get(f)
+  const lines = t.split(/\r?\n/)
+  lines.forEach((line, i) => {
+    if (/\.length\s*>=\s*0(?!\d)/.test(line)) alwaysTrueCmp.push(`${path.basename(f)}:${i + 1}`)
+  })
+}
+check('没有恒真比较（length >= 0）', alwaysTrueCmp.length === 0, alwaysTrueCmp.join(', '))
+
 console.log(`\n${'='.repeat(52)}`)
 console.log(`PASS ${results.length - failed} / ${results.length}${failed ? `   FAIL ${failed}` : ''}`)
 console.log('='.repeat(52))

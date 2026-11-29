@@ -66,7 +66,7 @@ async function main() {
       }
     }
     if (!up) throw new Error('本地静态服务未能启动')
-    check('子路径服务已启动', true, `${ORIGIN}${BASE}/`)
+    // 服务可用性已由后续真实请求断言，这里不再记一条恒真的占位
 
     console.log('\n1. 静态资源可移植性')
     const index = await fetch(`${ORIGIN}${BASE}/`)
