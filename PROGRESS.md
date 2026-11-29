@@ -55,6 +55,18 @@
 
 ## 二、怎么验证（可复现，不要只信结论）
 
+**一条命令复现全部证据**（推荐——没有服务时会自动起一个，跑完收掉）：
+
+```bash
+npm run verify
+```
+
+它按正确顺序执行 8 个步骤（前置检查 / typecheck / build / 服务 / test:all / deploy / ui / a11y / docs），
+把每步结论写进 `evidence/verify-<时间戳>.txt`，任一步失败即以非 0 退出。
+`test:docs` 必须最后跑：它比对的是其它套件刚写出的数字，顺序错了等于拿旧数字比对。
+
+也可以单独跑某一步：
+
 ```bash
 npm run typecheck   # tsc --noEmit，0 错误
 npm run build       # vite build，通过
@@ -68,7 +80,7 @@ npm run test:e2e    # 33/33，真实 Supabase 数据面（含 RLS 隔离与结�
 npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
 npm run test:ui     # 286/286，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
-npm run test:docs   # 23/23，文档里的测试计数与体积数字必须等于实际（防文档失真）
+npm run test:docs   # 文档里的测试计数与体积数字必须等于实际（自检项，不写死数字）
 npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e（不含 ui/a11y，它们需要浏览器与服务）
 ```
 

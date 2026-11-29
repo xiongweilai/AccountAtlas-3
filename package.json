@@ -20,6 +20,7 @@
     "test:contrast": "node tests/contrast.test.mjs",
     "test:deadcode": "node tests/dead-code.mjs",
     "test:docs": "node tests/docs-consistency.mjs",
+    "verify": "node scripts/verify.mjs",
     "test:deploy": "node tests/deploy-check.mjs",
     "test:all": "npm run test:icons && npm run test:totp && npm run test:sheet && npm run test:schema && npm run test:contrast && npm run test:deadcode && npm run test:e2e"
   },

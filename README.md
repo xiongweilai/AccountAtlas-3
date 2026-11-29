@@ -1,4 +1,4 @@
-# Account Atlas 3
+﻿# Account Atlas 3
 
 个人数字身份与应用关系管理中心。管理「邮箱 ↔ 软件账号 ↔ 手机号」之间的真实关系，不是密码管理器。
 
@@ -33,26 +33,35 @@ npm run serve          # http://127.0.0.1:5180，固定端口、禁缓存，纯�
 
 ## 验证
 
+一条命令跑完全部验证（没有服务会自动起一个、跑完收掉，日志写入 `evidence/`）：
+
 ```bash
-npm run typecheck   # tsc --noEmit
-npm run build       # vite build（路由级分块，首屏 JS 538 kB / gzip 171 kB）
-npm run test:icons  # 图标登记守卫：61 个图标全部已登记
-npm run test:totp   # TOTP / 二维码：9/9
-npm run test:sheet  # 表格解析与列映射：10/10
-npm run test:schema # 迁移 ↔ 线上库结构核对：45/45
+npm run verify
+```
+
+也可以单独跑：
+
+```bash
+npm run typecheck     # tsc --noEmit，0 错误
+npm run build         # vite build（路由级分块，体积详见 PROGRESS 的体积表）
+npm run test:icons    # 图标登记守卫：61 个图标全部已登记
+npm run test:totp     # TOTP / 二维码：9/9
+npm run test:sheet    # 表格解析与列映射：10/10
+npm run test:schema   # 迁移 ↔ 线上库结构核对：45/45
 npm run test:contrast # 设计令牌 WCAG AA 对比度：26/26
 npm run test:deadcode # 死代码与孤立路由：4/4
-npm run test:e2e    # 真实 Supabase 数据面： 33/33（含 RLS 隔离断言）
-npm run test:deploy # 可部署性：28/28（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
-npm run test:ui     # 无头 Chrome 渲染/交互/表单/保险库/链路/导入/备份往返/级联删除/回收站/PWA：286/286，需先 npm run serve
-npm run test:a11y   # 无头 Chrome 无障碍审计（名称/标题/键盘）：66/66，需先 npm run serve
-npm run test:docs   # 文档与实际的数字核对：23/23
-npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e
+npm run test:e2e      # 真实 Supabase 数据面：33/33（含 RLS 隔离断言）
+npm run test:deploy   # 可部署性：28/28（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
+npm run test:ui       # 无头 Chrome 端到端：286/286（需先 npm run serve）
+npm run test:a11y     # 无障碍审计（名称/标题/键盘）：66/66（需先 npm run serve）
+npm run test:docs     # 文档数字与实际的一致性核对（需先跑完上面各套件）
+npm run test:all      # icons + totp + sheet + schema + contrast + deadcode + e2e
 ```
 
 `test:e2e` 需要可用的 `.env`，会真实注册/登录两个固定测试账号并写库，结束时清理业务行。结果写入 `tests/e2e-last-run.json`。
 `test:ui` 走 Chrome DevTools Protocol，不依赖 Playwright；截图落在 `evidence/ui/`。
 `test:deploy` 会自动在 5181 起一个 `BASE=/atlas` 的临时静态服务，验证产物放到子路径也能跑。
+`test:docs` 自己不写死数字：它把每个套件"最近一次运行结果"与文档里的计数逐条比对，不一致就失败。
 
 ## 数据库
 

@@ -85,6 +85,20 @@ function main() {
     }
   }
 
+  console.log('\n1.5 文档里出现的每个套件都必须在受检清单内')
+  const KNOWN = new Set([...SUITES.map((s) => s.key), 'test:icons', 'test:docs', 'test:all', 'test:build'])
+  for (const [name, text] of Object.entries(texts)) {
+    const mentioned = new Set([...text.matchAll(/npm run (test:[a-z]+)\s+#/g)].map((m) => m[1]))
+    const unknown = [...mentioned].filter((k) => !KNOWN.has(k))
+    check(`${name} 里的套件都在受检范围内`, unknown.length === 0, unknown.join(', '))
+
+    // test:docs 检查自己会形成"数字自我指涉"，所以它那行不允许写死计数
+    const selfLine = docLine(text, 'test:docs')
+    if (selfLine) {
+      check(`${name} 不为 test:docs 写死计数`, !/\d+\s*\/\s*\d+/.test(selfLine), selfLine.slice(0, 40))
+    }
+  }
+
   console.log('\n2. 图标守卫按图标数量核对')
   const iconsRun = readRun('icons-last-run.json')
   if (!iconsRun) {
