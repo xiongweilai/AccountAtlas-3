@@ -797,7 +797,15 @@ async function main() {
   })()`)
   check('删除保险库条目', deletedItem === 'ok', String(deletedItem))
   await sleep(1200)
-  check('条目从列表消失', !(await waitForText('E2E 恢复码', 3000)))
+  // 删除成功的 snackbar 里也会出现条目名，所以不能拿「整页文本」判断；
+  // 只检查保险库列表行里是否还有这一条，并轮询等待刷新。
+  let stillListed = true
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    stillListed = await evaluate(`[...document.querySelectorAll('.v-list-item')].some((r) => (r.innerText || '').includes('E2E 恢复码'))`)
+    if (!stillListed) break
+  }
+  check('条目从列表消失', !stillListed)
 
   await goto('#/trash')
   check('回收站出现该密文条目', await waitForText('E2E 恢复码', 12_000))
