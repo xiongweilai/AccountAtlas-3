@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AccountSecrets from '../components/AccountSecrets.vue'
@@ -96,7 +97,7 @@ async function load() {
 }
 
 function show(e: unknown) {
-  snack.value = { show: true, text: e instanceof Error ? e.message : '操作失败' }
+  snack.value = { show: true, text: friendlyError(e, '操作失败') }
 }
 
 function openEdit() {
@@ -125,7 +126,7 @@ async function submit() {
     dialog.value = false
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存失败'
+    error.value = friendlyError(e, '保存失败')
   } finally {
     busy.value = false
   }
@@ -149,7 +150,7 @@ async function submitLink() {
     linkDialog.value = false
     await load()
   } catch (e) {
-    linkError.value = e instanceof Error ? e.message : '关联失败'
+    linkError.value = friendlyError(e, '关联失败')
   } finally {
     linkBusy.value = false
   }
@@ -180,7 +181,7 @@ async function submitMethod() {
     methodDialog.value = false
     await load()
   } catch (e) {
-    methodError.value = e instanceof Error ? e.message : '保存失败'
+    methodError.value = friendlyError(e, '保存失败')
   } finally {
     methodBusy.value = false
   }

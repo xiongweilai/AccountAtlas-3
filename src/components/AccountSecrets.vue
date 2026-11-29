@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVaultStore } from '../stores/vault'
@@ -43,7 +44,7 @@ async function load() {
     items.value = await listVaultItemsFor('account', props.ownerId)
     await refreshCodes()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    error.value = friendlyError(e, '加载失败')
   }
 }
 
@@ -77,7 +78,7 @@ async function toggleReveal(item: VaultItemRow) {
     const text = await openItem(item.id, { iv: item.cipher_iv, ct: item.cipher_ct })
     revealed.value = { ...revealed.value, [item.id]: item.item_type === 'totp' ? '已加密保存' : text }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '解密失败'
+    error.value = friendlyError(e, '解密失败')
   }
 }
 
@@ -89,7 +90,7 @@ async function copy(item: VaultItemRow) {
     if (!text) throw new Error('没有可复制的内容')
     await copyWithClear(text, 30)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '复制失败'
+    error.value = friendlyError(e, '复制失败')
   }
 }
 
@@ -145,7 +146,7 @@ async function save() {
     addOpen.value = false
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存失败'
+    error.value = friendlyError(e, '保存失败')
   } finally {
     busy.value = false
   }
@@ -162,7 +163,7 @@ async function startScan() {
     })
   } catch (e) {
     scanning.value = false
-    error.value = e instanceof Error ? e.message : '无法打开摄像头'
+    error.value = friendlyError(e, '无法打开摄像头')
   }
 }
 

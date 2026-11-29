@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -31,7 +32,7 @@ async function load() {
   try {
     items.value = await listTrash()
   } catch (e) {
-    snack.value = { show: true, text: e instanceof Error ? e.message : '加载失败' }
+    snack.value = { show: true, text: friendlyError(e, '加载失败') }
   } finally {
     loading.value = false
   }
@@ -44,7 +45,7 @@ async function restore(item: TrashItem) {
     snack.value = { show: true, text: relations ? `已恢复，并带回 ${relations} 条关联关系` : '已恢复' }
     await load()
   } catch (e) {
-    snack.value = { show: true, text: e instanceof Error ? e.message : '恢复失败' }
+    snack.value = { show: true, text: friendlyError(e, '恢复失败') }
   } finally {
     busy.value = ''
   }
@@ -58,7 +59,7 @@ async function purge(item: TrashItem) {
     snack.value = { show: true, text: '已彻底删除' }
     await load()
   } catch (e) {
-    snack.value = { show: true, text: e instanceof Error ? e.message : '删除失败' }
+    snack.value = { show: true, text: friendlyError(e, '删除失败') }
   } finally {
     busy.value = ''
   }

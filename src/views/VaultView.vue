@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVaultStore } from '../stores/vault'
@@ -70,7 +71,7 @@ async function create() {
     pass.value = ''
     confirmPass.value = ''
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '创建失败'
+    error.value = friendlyError(e, '创建失败')
   } finally {
     busy.value = false
   }
@@ -104,7 +105,7 @@ async function addItem() {
     form.value = { type: 'recovery_code', label: '', content: '' }
     await refreshCodes()
   } catch (e) {
-    addError.value = e instanceof Error ? e.message : '保存失败'
+    addError.value = friendlyError(e, '保存失败')
   } finally {
     busy.value = false
   }
@@ -120,7 +121,7 @@ async function reveal(id: string) {
     revealed.value = await vault.reveal(id)
     revealId.value = id
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '无法解密'
+    error.value = friendlyError(e, '无法解密')
   }
 }
 
@@ -132,7 +133,7 @@ async function copyItem(id: string) {
     if (!text) throw new Error('验证码还没算出来，稍等一下')
     await copyWithClear(text, 30)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '复制失败'
+    error.value = friendlyError(e, '复制失败')
   }
 }
 
@@ -163,7 +164,7 @@ async function submitChange() {
     changeForm.value = { old: '', next: '', confirm: '' }
     notice.value = '安全口令已更新，已加密的条目无需重新加密。'
   } catch (e) {
-    changeError.value = e instanceof Error ? e.message : '修改失败'
+    changeError.value = friendlyError(e, '修改失败')
   } finally {
     changeBusy.value = false
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createTag, deleteTag, listTags, type TagRow } from '../lib/api'
@@ -13,7 +14,7 @@ async function load() {
   try {
     tags.value = await listTags()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    error.value = friendlyError(e, '加载失败')
   }
 }
 
@@ -29,7 +30,7 @@ async function add() {
     name.value = ''
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '创建失败'
+    error.value = friendlyError(e, '创建失败')
   } finally {
     busy.value = false
   }
@@ -41,7 +42,7 @@ async function remove(tag: TagRow) {
     await deleteTag(tag.id)
     await load()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '删除失败'
+    error.value = friendlyError(e, '删除失败')
   }
 }
 

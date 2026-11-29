@@ -1603,6 +1603,48 @@ async function main() {
   check('请求数 < 60', perf.requests > 0 && perf.requests < 60, `${perf.requests} 个，传输约 ${perf.transferKB} KB`)
   check('JS 堆 < 120 MB', perf.heapMB < 0 || perf.heapMB < 120, perf.heapMB < 0 ? '该浏览器不提供 heap 指标' : `${perf.heapMB} MB`)
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, session)
+
+  /* 22. API 不可达时的错误处理（应用在线，但后端请求失败） */
+  console.log('\n22. API 失败处理')
+  await cdp.send('Network.setBlockedURLs', { urls: ['*/rest/v1/*'] }, session)
+  await goto('#/emails')
+  await sleep(1200)
+
+  const shellAlive = await evaluate(`(() => {
+    const app = document.getElementById('app')
+    return { mounted: Boolean(app && app.children.length), textLen: (document.body.innerText || '').length }
+  })()`)
+  check('后端不可达时页面不白屏', shellAlive.mounted && shellAlive.textLen > 20, JSON.stringify(shellAlive))
+
+  check('打开新增邮箱（后端已阻断）', await clickTestId('email-add'))
+  await sleep(700)
+  await setField('email-address', 'offline-save@example.com')
+  await sleep(200)
+  check('点保存（预期失败）', await clickTestId('email-save'))
+  await sleep(2500)
+
+  const errState = await evaluate(`(() => {
+    const dialog = document.querySelector('.v-dialog')
+    const text = (dialog && dialog.innerText) || ''
+    const alerts = [...document.querySelectorAll('.v-alert')].map((a) => (a.innerText || '').trim())
+    return { dialogOpen: Boolean(dialog), text: text.slice(0, 200), alerts }
+  })()`)
+  check(
+    '保存失败时给出可读错误（不是原始 JS 异常）、弹窗不关闭',
+    errState.dialogOpen &&
+      errState.alerts.some((a) => a.includes('网络不可用')) &&
+      !errState.alerts.join(' ').includes('TypeError'),
+    JSON.stringify(errState.alerts).slice(0, 160)
+  )
+
+  // 解除阻断后重试应成功（先清掉上次的输入态）
+  await cdp.send('Network.setBlockedURLs', { urls: [] }, session)
+  await sleep(500)
+  check('恢复后重试保存', await clickTestId('email-save'))
+  check('重试成功并出现在列表', await waitForText('offline-save@example.com', 20_000))
+  const saved = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })
+  check('重试后确实落库', Array.isArray(saved.data) && saved.data.length === 1, `rows=${saved.data?.length ?? '?'}`)
+  check('清掉该测试数据', Boolean((await rest('DELETE', `emails?address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })).ok))
 }
 
 /* ---------------- 收尾 ---------------- */

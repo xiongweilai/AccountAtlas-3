@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { onMounted, ref } from 'vue'
 import {
   autoMap,
@@ -58,7 +59,7 @@ async function doExport() {
     const n = await exportBackup()
     notify(`已导出 ${n} 条记录（含密文）`)
   } catch (e) {
-    notify(e instanceof Error ? e.message : '导出失败')
+    notify(friendlyError(e, '导出失败'))
   } finally {
     exportBusy.value = false
   }

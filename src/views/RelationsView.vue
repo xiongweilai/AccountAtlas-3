@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import RelationGraph from '../components/RelationGraph.vue'
@@ -114,7 +115,7 @@ async function load() {
     emails.value = mails
     software.value = sw
   } catch (e) {
-    snack.value = { show: true, text: e instanceof Error ? e.message : '加载失败' }
+    snack.value = { show: true, text: friendlyError(e, '加载失败') }
   } finally {
     loading.value = false
   }
@@ -127,7 +128,7 @@ async function remove(rel: RelationRow, address: string) {
     await unlinkRelation(rel.id)
     relations.value = relations.value.filter((r) => r.id !== rel.id)
   } catch (e) {
-    snack.value = { show: true, text: e instanceof Error ? e.message : '解除失败' }
+    snack.value = { show: true, text: friendlyError(e, '解除失败') }
   } finally {
     removing.value = ''
   }

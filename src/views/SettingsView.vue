@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { useRouter } from 'vue-router'
 import { hasConfig } from '../lib/supabase'
 import { useSessionStore } from '../stores/session'
@@ -41,7 +42,7 @@ async function submitPassword() {
     pwForm.value = { current: '', next: '', confirm: '' }
     pwNotice.value = '登录密码已更新，下次登录请使用新密码。'
   } catch (e) {
-    pwError.value = e instanceof Error ? e.message : '修改失败'
+    pwError.value = friendlyError(e, '修改失败')
   } finally {
     pwBusy.value = false
   }

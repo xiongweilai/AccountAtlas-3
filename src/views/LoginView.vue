@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { friendlyError } from '../lib/errors'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
@@ -31,7 +32,7 @@ async function submit() {
     }
     await router.replace('/')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '操作失败'
+    error.value = friendlyError(e, '操作失败')
   } finally {
     busy.value = false
   }
@@ -48,7 +49,7 @@ async function magic() {
     await session.sendMagicLink(email.value)
     sent.value = true
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '发送失败'
+    error.value = friendlyError(e, '发送失败')
   } finally {
     busy.value = false
   }
