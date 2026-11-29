@@ -215,12 +215,26 @@ export interface BackupPayload {
   accounts?: Record<string, unknown>[]
   relations?: Record<string, unknown>[]
   vault_items?: Record<string, unknown>[]
+  /** v3 新增：此前导出漏掉的三张表 */
+  account_login_methods?: Record<string, unknown>[]
+  tags?: Record<string, unknown>[]
+  tag_links?: Record<string, unknown>[]
 }
 
 export interface BackupPreview {
   payload: BackupPayload
-  counts: { software: number; accounts: number; emails: number; relations: number; secrets: number }
+  counts: {
+    software: number
+    accounts: number
+    emails: number
+    relations: number
+    secrets: number
+    tags: number
+    methods: number
+  }
   vaultIncluded: boolean
+  /** 老备份（v2）不含标签与登录方式，界面上要提示 */
+  legacy: boolean
 }
 
 export async function readBackupFile(file: File): Promise<BackupPreview> {
@@ -231,16 +245,21 @@ export async function readBackupFile(file: File): Promise<BackupPreview> {
     throw new Error('文件不是合法 JSON')
   }
   if (payload.format !== 'account-atlas-backup') throw new Error('不是 Account Atlas 备份文件')
-  if (payload.version !== 2) throw new Error(`备份版本 ${String(payload.version)} 不受支持`)
+  // v2 是加入标签/登录方式之前的格式，仍然可读
+  if (payload.version !== 2 && payload.version !== 3) {
+    throw new Error(`备份版本 ${String(payload.version)} 不受支持`)
+  }
   const c = {
     software: payload.software?.length ?? 0,
     accounts: payload.accounts?.length ?? 0,
     emails: payload.emails?.length ?? 0,
     relations: payload.relations?.length ?? 0,
-    secrets: payload.vault_items?.length ?? 0
+    secrets: payload.vault_items?.length ?? 0,
+    tags: payload.tags?.length ?? 0,
+    methods: payload.account_login_methods?.length ?? 0
   }
   if (!c.software && !c.accounts && !c.emails) throw new Error('备份里没有可恢复的数据')
-  return { payload, counts: c, vaultIncluded: c.secrets > 0 }
+  return { payload, counts: c, vaultIncluded: c.secrets > 0, legacy: payload.version < 3 }
 }
 
 function uuid(): string {
@@ -291,6 +310,34 @@ export async function restoreBackup(preview: BackupPreview): Promise<{ inserted:
     if (error) throw new Error(error.message)
     idMap.set(String(row.id), id)
     swByName.set(name.toLowerCase(), id)
+    inserted++
+  }
+
+  // 标签：按名称去重（没有 deleted_at 列，不能按软删过滤）
+  const tagIdMap = new Map<string, string>()
+  const { data: tagRows } = await supabase.from('tags').select('id,name')
+  const tagByName = new Map<string, string>(((tagRows ?? []) as { id: string; name: string }[]).map((r) => [r.name, r.id]))
+  for (const row of p.tags ?? []) {
+    const name = String(row.name ?? '').trim()
+    if (!name) {
+      skipped++
+      continue
+    }
+    const exist = tagByName.get(name)
+    if (exist) {
+      tagIdMap.set(String(row.id), exist)
+      skipped++
+      continue
+    }
+    const { data, error } = await supabase
+      .from('tags')
+      .insert({ user_id: userId, name, color: String(row.color ?? 'blue'), created_at: t, updated_at: t })
+      .select('id')
+      .single()
+    if (error) throw new Error(error.message)
+    const newTagId = (data as { id: string }).id
+    tagIdMap.set(String(row.id), newTagId)
+    tagByName.set(name, newTagId)
     inserted++
   }
 
@@ -371,6 +418,27 @@ export async function restoreBackup(preview: BackupPreview): Promise<{ inserted:
     inserted++
   }
 
+  // 结构化登录方式：account_id 需要重映射到新账号
+  for (const row of p.account_login_methods ?? []) {
+    const accountId = idMap.get(String(row.account_id ?? ''))
+    if (!accountId) {
+      skipped++
+      continue
+    }
+    const { error } = await supabase.from('account_login_methods').insert({
+      user_id: userId,
+      account_id: accountId,
+      method: String(row.method ?? 'other'),
+      identifier: String(row.identifier ?? ''),
+      identifier_kind: String(row.identifier_kind ?? 'email'),
+      is_primary: Boolean(row.is_primary),
+      created_at: t,
+      updated_at: t
+    })
+    if (error) throw new Error(error.message)
+    inserted++
+  }
+
   for (const row of p.relations ?? []) {
     const from = idMap.get(String(row.source_id ?? ''))
     const to = idMap.get(String(row.target_id ?? ''))
@@ -389,6 +457,25 @@ export async function restoreBackup(preview: BackupPreview): Promise<{ inserted:
       note: String(row.note ?? ''),
       created_at: t,
       updated_at: t
+    })
+    if (error) throw new Error(error.message)
+    inserted++
+  }
+
+  // 标签关联：tag_id 与 target_id 都要重映射，任一缺失就跳过
+  for (const row of p.tag_links ?? []) {
+    const tagId = tagIdMap.get(String(row.tag_id ?? ''))
+    const targetId = idMap.get(String(row.target_id ?? ''))
+    const targetType = String(row.target_type ?? '')
+    if (!tagId || !targetId || !['software', 'account', 'email'].includes(targetType)) {
+      skipped++
+      continue
+    }
+    const { error } = await supabase.from('tag_links').insert({
+      user_id: userId,
+      tag_id: tagId,
+      target_type: targetType,
+      target_id: targetId
     })
     if (error) throw new Error(error.message)
     inserted++
@@ -417,19 +504,36 @@ export async function restoreBackup(preview: BackupPreview): Promise<{ inserted:
 }
 
 export async function exportBackup(): Promise<number> {
-  const tables = ['software', 'accounts', 'emails', 'relations', 'vault_items'] as const
+  // 之前只导 5 张表，标签 / 标签关联 / 结构化登录方式会静默丢失；
+  // 现在按表声明是否按软删除过滤（tags 与 tag_links 没有 deleted_at 列）。
+  const specs: { table: string; softDelete: boolean }[] = [
+    { table: 'software', softDelete: true },
+    { table: 'emails', softDelete: true },
+    { table: 'accounts', softDelete: true },
+    { table: 'relations', softDelete: true },
+    { table: 'vault_items', softDelete: true },
+    { table: 'account_login_methods', softDelete: true },
+    { table: 'tags', softDelete: false },
+    { table: 'tag_links', softDelete: false }
+  ]
+
   const payload: Record<string, unknown> = {
     format: 'account-atlas-backup',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString()
   }
+
   let total = 0
-  for (const table of tables) {
-    const { data, error } = await supabase.from(table).select('*').is('deleted_at', null)
+  for (const spec of specs) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let query: any = supabase.from(spec.table).select('*')
+    if (spec.softDelete) query = query.is('deleted_at', null)
+    const { data, error } = await query
     if (error) throw new Error(error.message)
-    payload[table] = data ?? []
+    payload[spec.table] = data ?? []
     total += (data ?? []).length
   }
+
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

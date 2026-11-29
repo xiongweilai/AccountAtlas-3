@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx'
-
 export interface ParsedSheet {
   headers: string[]
   rows: Record<string, string>[]
@@ -45,6 +43,10 @@ export async function parseWorkbook(file: File): Promise<ParsedSheet> {
   }
 
   const buf = await file.arrayBuffer()
+  // xlsx 解析器约 350 kB，只有真的拖进 .xlsx 才值得下载；
+  // CSV/JSON/TXT 走上面的自实现解析，不碰它。
+  const xlsxMod = await import('xlsx')
+  const XLSX = (xlsxMod as unknown as { default?: typeof xlsxMod }).default ?? xlsxMod
   const wb = XLSX.read(buf, { type: 'array' })
   const sheet = wb.Sheets[wb.SheetNames[0]]
   const matrix = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '' })

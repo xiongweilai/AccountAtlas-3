@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 /**
  * P2.5 单元测试：TOTP 对齐 RFC 6238 测试向量；二维码解码链路。
  * 运行：node .tmp/test-totp.mjs（需先 esbuild 打包）
@@ -44,4 +45,5 @@ check('解码结果可解析', parseOtpauth(decoded ?? '')?.issuer === 'Cloudfla
 
 const failed = results.filter((x) => !x).length
 console.log(`\n${results.length - failed}/${results.length} 通过`)
+fs.writeFileSync(new URL('./totp-last-run.json', import.meta.url), JSON.stringify({ at: new Date().toISOString(), pass: results.length - failed, fail: failed }, null, 2))
 process.exit(failed ? 1 : 0)

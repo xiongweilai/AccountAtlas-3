@@ -111,9 +111,9 @@ onMounted(load)
 <template>
   <div class="aa-page">
     <div class="d-flex align-center mb-3">
-      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()"  aria-label="返回" />
       <span class="text-body-2 font-weight-medium mx-auto" style="color: var(--aa-text-2)">软件详情</span>
-      <v-btn icon="mdi-delete-outline" variant="text" size="small" class="aa-icon-muted" @click="removeSoftware" />
+      <v-btn icon="mdi-delete-outline" variant="text" size="small" class="aa-icon-muted" @click="removeSoftware"  aria-label="删除" />
     </div>
 
     <v-card v-if="loading" class="pa-6 text-center"><v-progress-circular indeterminate size="26" /></v-card>
@@ -121,8 +121,8 @@ onMounted(load)
     <template v-else-if="software">
       <v-card class="pa-5 mb-4">
         <div class="d-flex">
-          <v-avatar size="56" color="#F2F2F5" rounded="lg">
-            <span class="text-h6 font-weight-bold" style="color: #6e6e73">{{ software.name.slice(0, 1).toUpperCase() }}</span>
+          <v-avatar size="56" color="var(--aa-surface-2)" rounded="lg">
+            <span class="text-h6 font-weight-bold" style="color: var(--aa-text-2)">{{ software.name.slice(0, 1).toUpperCase() }}</span>
           </v-avatar>
           <div class="ms-4 flex-grow-1" style="min-width: 0">
             <div class="aa-software-name">{{ software.name }}</div>
@@ -138,7 +138,7 @@ onMounted(load)
           <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-open-in-new" :disabled="!software.official_url" @click="openSite">
             打开官网
           </v-btn>
-          <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-plus" @click="openAdd">添加账号</v-btn>
+          <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-plus" data-testid="account-add" @click="openAdd">添加账号</v-btn>
         </div>
       </v-card>
 
@@ -168,8 +168,8 @@ onMounted(load)
           <template v-for="(a, i) in accounts" :key="a.id">
             <v-list-item @click="router.push(`/accounts/${a.id}`)">
               <template #prepend>
-                <v-avatar size="40" color="#F2F2F5">
-                  <v-icon icon="mdi-account-outline" size="18" style="color: #6e6e73" />
+                <v-avatar size="40" color="var(--aa-surface-2)">
+                  <v-icon icon="mdi-account-outline" size="18" style="color: var(--aa-text-2)" />
                 </v-avatar>
               </template>
               <v-list-item-title>{{ a.nickname }}</v-list-item-title>
@@ -181,7 +181,7 @@ onMounted(load)
                 >
                   {{ a.register_status === 'completed' ? ACCOUNT_USAGE_LABEL[a.usage_status] : '待完善' }}
                 </v-chip>
-                <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" class="ms-2" />
+                <v-icon icon="mdi-chevron-right" size="18" color="var(--aa-text-3)" class="ms-2" />
               </template>
             </v-list-item>
             <v-divider v-if="i < accounts.length - 1" class="ms-16" />
@@ -200,16 +200,16 @@ onMounted(load)
 
       <v-card class="pa-4 mb-4">
         <div class="d-flex align-center mb-2">
-          <v-icon icon="mdi-email-outline" size="20" class="me-2" style="color: #6e6e73" />
+          <v-icon icon="mdi-email-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
           <span class="text-body-1 font-weight-bold">关联邮箱</span>
           <v-spacer />
           <span class="aa-subtitle">{{ softwareEmails.length }} 个</span>
         </div>
         <v-divider class="mb-1" />
         <div v-if="softwareEmails.length">
-          <div v-for="(e, i) in softwareEmails" :key="e.email.id" class="d-flex align-center py-3" :style="i < softwareEmails.length - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
-            <v-avatar size="34" color="#F2F2F5" class="me-3">
-              <v-icon icon="mdi-email-outline" size="16" style="color: #6e6e73" />
+          <div v-for="(e, i) in softwareEmails" :key="e.email.id" class="d-flex align-center py-3" :style="i < softwareEmails.length - 1 ? 'border-bottom: 1px solid var(--aa-border)' : ''">
+            <v-avatar size="34" color="var(--aa-surface-2)" class="me-3">
+              <v-icon icon="mdi-email-outline" size="16" style="color: var(--aa-text-2)" />
             </v-avatar>
             <div class="flex-grow-1" style="min-width: 0">
               <div class="text-body-2 font-weight-medium" style="word-break: break-all">{{ e.email.address }}</div>
@@ -222,10 +222,10 @@ onMounted(load)
 
       <v-card class="pa-4">
         <div class="d-flex align-center">
-          <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: #6e6e73" />
+          <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
           <span class="text-body-1 font-weight-bold">注册与维护</span>
           <v-spacer />
-          <v-icon icon="mdi-chevron-right" size="18" color="#C4C4C9" />
+          <v-icon icon="mdi-chevron-right" size="18" color="var(--aa-text-3)" />
         </div>
         <v-divider class="my-3" />
         <div class="aa-subtitle">注册状态、账号备注与最近维护时间会汇总在这里。</div>
@@ -236,9 +236,9 @@ onMounted(load)
       <v-card>
         <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加账号</v-card-title>
         <v-card-text class="px-5">
-          <v-text-field v-model="form.nickname" label="账号名称" placeholder="主账号 / 工作账号" autofocus />
-          <v-text-field v-model="form.username" label="用户标识" placeholder="用户名 / 邮箱 / 用户 ID" />
-          <v-text-field v-model="form.login_method" label="登录方式" placeholder="邮箱密码 / Google / Apple" />
+          <v-text-field v-model="form.nickname" label="账号名称" placeholder="主账号 / 工作账号" autofocus data-testid="account-nickname" />
+          <v-text-field v-model="form.username" label="用户标识" placeholder="用户名 / 邮箱 / 用户 ID" data-testid="account-username" />
+          <v-text-field v-model="form.login_method" label="登录方式" placeholder="邮箱密码 / Google / Apple" data-testid="account-login-method" />
           <v-btn v-if="software.signup_url" block variant="tonal" prepend-icon="mdi-open-in-new" class="mb-3" @click="openSignup">
             还没注册？去官网注册（完成后回来选“已完成”）
           </v-btn>
@@ -257,7 +257,7 @@ onMounted(load)
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
           <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" @click="submit">保存</v-btn>
+          <v-btn color="primary" :loading="busy" data-testid="account-save" @click="submit">保存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

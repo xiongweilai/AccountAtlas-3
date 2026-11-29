@@ -49,8 +49,8 @@ onMounted(async () => {
         <p class="aa-overline">PERSONAL DIGITAL ASSETS</p>
         <h1 class="aa-display">Account Atlas</h1>
       </div>
-      <v-btn icon="mdi-magnify" variant="flat" color="#F2F2F5" size="small" class="me-2" @click="router.push('/search')" />
-      <v-btn icon="mdi-shield-check-outline" variant="flat" color="#F2F2F5" size="small" @click="router.push('/vault')" />
+      <v-btn icon="mdi-magnify" variant="flat" color="var(--aa-surface-2)" size="small" class="me-2" @click="router.push('/search')"  aria-label="搜索" />
+      <v-btn icon="mdi-shield-check-outline" variant="flat" color="var(--aa-surface-2)" size="small" @click="router.push('/vault')"  aria-label="保险库" />
     </header>
 
     <v-card class="pa-5 mb-6">
@@ -89,16 +89,16 @@ onMounted(async () => {
 
     <v-card class="pa-4 mt-4" @click="router.push('/todos')">
       <div class="d-flex align-center">
-        <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: #6e6e73" />
+        <v-icon icon="mdi-clipboard-text-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
         <span class="text-body-1 font-weight-bold" style="letter-spacing: -0.01em">待办</span>
         <v-spacer />
         <v-chip size="small" :class="todos.length ? 'aa-chip-warn' : 'aa-chip'">{{ todos.length }} 项待处理</v-chip>
       </div>
       <v-divider class="my-3" />
       <div v-if="todos.length">
-        <div v-for="(t, i) in todos.slice(0, 3)" :key="t.id" class="d-flex align-center py-2" :style="i < Math.min(3, todos.length) - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
+        <div v-for="(t, i) in todos.slice(0, 3)" :key="t.id" class="d-flex align-center py-2" :style="i < Math.min(3, todos.length) - 1 ? 'border-bottom: 1px solid var(--aa-border)' : ''">
           <span class="text-body-2 flex-grow-1" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ t.title }}</span>
-          <v-icon icon="mdi-chevron-right" size="16" color="#C4C4C9" />
+          <v-icon icon="mdi-chevron-right" size="16" color="var(--aa-text-3)" />
         </div>
         <div class="aa-subtitle mt-2">还有 {{ Math.max(0, todos.length - 3) }} 项，进入待办中心查看</div>
       </div>

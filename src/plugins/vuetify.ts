@@ -9,7 +9,7 @@ export default createVuetify({
       atlasLight: {
         dark: false,
         colors: {
-          primary: '#1A73E8',
+          primary: '#1768D6',
           'on-primary': '#FFFFFF',
           secondary: '#6E6E73',
           surface: '#FFFFFF',
@@ -28,6 +28,30 @@ export default createVuetify({
           'border-opacity': 1,
           'medium-emphasis-opacity': 0.72,
           'high-emphasis-opacity': 0.92
+        }
+      },
+      atlasDark: {
+        dark: true,
+        colors: {
+          primary: '#6BA1F8',
+          'on-primary': '#0B1B33',
+          secondary: '#A8A8AE',
+          surface: '#1C1C1F',
+          background: '#0F0F11',
+          error: '#F28B82',
+          success: '#81C995',
+          warning: '#FDD663',
+          info: '#6BA1F8',
+          'on-surface': '#E8E8EA',
+          'on-background': '#E8E8EA',
+          'surface-variant': '#26262A',
+          'on-surface-variant': '#A8A8AE'
+        },
+        variables: {
+          'border-color': '#33333A',
+          'border-opacity': 1,
+          'medium-emphasis-opacity': 0.74,
+          'high-emphasis-opacity': 0.94
         }
       }
     }

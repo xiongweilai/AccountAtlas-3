@@ -4,14 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import AccountSecrets from '../components/AccountSecrets.vue'
 import {
   ACCOUNT_USAGE_LABEL,
+  IDENTIFIER_KIND_LABEL,
+  LOGIN_METHOD_LABEL,
   REGISTER_LABEL,
   RELATION_LABEL,
+  addLoginMethod,
   deleteAccount,
+  deleteLoginMethod,
   getAccount,
   getSoftware,
   linkAccountEmail,
   listAccountEmails,
   listEmails,
+  listLoginMethods,
   listTagLinks,
   listTags,
   linkTag,
@@ -21,6 +26,9 @@ import {
   type AccountEmailLink,
   type AccountRow,
   type EmailRow,
+  type IdentifierKind,
+  type LoginMethodRow,
+  type LoginMethodType,
   type RelationType,
   type SoftwareRow,
   type TagLinkRow,
@@ -43,6 +51,16 @@ const tags = ref<TagRow[]>([])
 const tagLinks = ref<TagLinkRow[]>([])
 const tagDialog = ref(false)
 const selectedTag = ref('')
+
+const loginMethods = ref<LoginMethodRow[]>([])
+const methodDialog = ref(false)
+const methodBusy = ref(false)
+const methodError = ref('')
+const methodForm = ref({
+  method: 'password' as LoginMethodType,
+  identifier: '',
+  identifier_kind: 'email' as IdentifierKind
+})
 const loading = ref(true)
 const dialog = ref(false)
 const busy = ref(false)
@@ -69,6 +87,7 @@ async function load() {
     emails.value = await listEmails()
     tags.value = await listTags()
     tagLinks.value = await listTagLinks('account', id)
+    loginMethods.value = await listLoginMethods(id)
   } catch (e) {
     show(e)
   } finally {
@@ -145,6 +164,43 @@ async function removeLink(relationId: string) {
   }
 }
 
+/* ---------------- 登录方式（结构化，多条） ---------------- */
+
+function openMethod() {
+  methodForm.value = { method: 'password', identifier: '', identifier_kind: 'email' }
+  methodError.value = ''
+  methodDialog.value = true
+}
+
+async function submitMethod() {
+  methodError.value = ''
+  methodBusy.value = true
+  try {
+    await addLoginMethod(id, { ...methodForm.value, is_primary: loginMethods.value.length === 0 })
+    methodDialog.value = false
+    await load()
+  } catch (e) {
+    methodError.value = e instanceof Error ? e.message : '保存失败'
+  } finally {
+    methodBusy.value = false
+  }
+}
+
+async function removeMethod(method: LoginMethodRow) {
+  if (!window.confirm(`删除「${LOGIN_METHOD_LABEL[method.method]}」这条登录方式？`)) return
+  try {
+    await deleteLoginMethod(method.id)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+function methodLabel(m: LoginMethodRow) {
+  const kind = IDENTIFIER_KIND_LABEL[m.identifier_kind] ?? ''
+  return m.identifier ? `${LOGIN_METHOD_LABEL[m.method]} · ${kind}: ${m.identifier}` : LOGIN_METHOD_LABEL[m.method]
+}
+
 function tagName(tagId: string) {
   return tags.value.find((t) => t.id === tagId)?.name ?? '标签'
 }
@@ -176,7 +232,7 @@ async function removeTag(linkId: string) {
 
 async function removeAccount() {
   if (!account.value) return
-  if (!window.confirm(`删除账号「${account.value.nickname}」？只会删除 Atlas 里的记录。`)) return
+  if (!window.confirm(`删除账号「${account.value.nickname}」？它的关联关系、登录方式与标签会一并移除。`)) return
   try {
     await deleteAccount(id)
     router.replace(`/software/${account.value.software_id}`)
@@ -191,9 +247,9 @@ onMounted(load)
 <template>
   <div class="aa-page">
     <div class="d-flex align-center mb-3">
-      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()"  aria-label="返回" />
       <span class="text-body-2 font-weight-medium mx-auto" style="color: var(--aa-text-2)">账号详情</span>
-      <v-btn icon="mdi-delete-outline" variant="text" size="small" class="aa-icon-muted" @click="removeAccount" />
+      <v-btn icon="mdi-delete-outline" variant="text" size="small" class="aa-icon-muted" data-testid="account-delete" @click="removeAccount"  aria-label="删除" />
     </div>
 
     <v-card v-if="loading" class="pa-6 text-center"><v-progress-circular indeterminate size="26" /></v-card>
@@ -201,8 +257,8 @@ onMounted(load)
     <template v-else-if="account">
       <v-card class="pa-5 mb-4">
         <div class="d-flex">
-          <v-avatar size="56" color="#F2F2F5" rounded="lg">
-            <v-icon icon="mdi-account-outline" size="24" style="color: #6e6e73" />
+          <v-avatar size="56" color="var(--aa-surface-2)" rounded="lg">
+            <v-icon icon="mdi-account-outline" size="24" style="color: var(--aa-text-2)" />
           </v-avatar>
           <div class="ms-4 flex-grow-1" style="min-width: 0">
             <div class="aa-software-name">{{ account.nickname }}</div>
@@ -234,11 +290,6 @@ onMounted(load)
         </div>
         <v-divider />
         <div class="aa-kv">
-          <div class="aa-kv-label">登录方式</div>
-          <div class="aa-kv-value">{{ account.login_method || '未记录' }}</div>
-        </div>
-        <v-divider />
-        <div class="aa-kv">
           <div class="aa-kv-label">用户标识</div>
           <div class="aa-kv-value">{{ account.username || '未记录' }}</div>
         </div>
@@ -246,22 +297,55 @@ onMounted(load)
 
       <v-card class="pa-4 mb-4">
         <div class="d-flex align-center mb-2">
-          <v-icon icon="mdi-email-outline" size="20" class="me-2" style="color: #6e6e73" />
+          <v-icon icon="mdi-account-key-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
+          <span class="text-body-1 font-weight-bold">登录方式</span>
+          <v-spacer />
+          <v-btn variant="text" size="small" color="primary" data-testid="method-add" @click="openMethod">添加</v-btn>
+        </div>
+        <v-divider class="mb-3" />
+        <div v-if="loginMethods.length" class="d-flex flex-column" style="gap: 6px">
+          <div v-for="m in loginMethods" :key="m.id" class="d-flex align-center">
+            <v-chip size="small" :class="m.is_primary ? 'aa-chip-ok' : 'aa-chip'" class="me-2">
+              {{ methodLabel(m) }}
+            </v-chip>
+            <v-chip v-if="m.is_primary" size="x-small" class="aa-chip">主</v-chip>
+            <v-spacer />
+            <v-btn
+              icon="mdi-close"
+              size="x-small"
+              variant="text"
+              class="aa-icon-muted"
+              data-testid="method-remove"
+              @click="removeMethod(m)"
+            />
+          </div>
+        </div>
+        <div v-else class="aa-subtitle">
+          <template v-if="account.login_method">
+            旧数据记录为「{{ account.login_method }}」，可添加结构化登录方式取代它。
+          </template>
+          <template v-else>还没有记录登录方式。一个账号可以有多条：密码、Google、Apple、SSO…</template>
+        </div>
+      </v-card>
+
+      <v-card class="pa-4 mb-4">
+        <div class="d-flex align-center mb-2">
+          <v-icon icon="mdi-email-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
           <span class="text-body-1 font-weight-bold">关联邮箱</span>
           <v-spacer />
-          <v-btn variant="text" size="small" color="primary" :disabled="!emails.length" @click="openLink">添加关联</v-btn>
+          <v-btn variant="text" size="small" color="primary" :disabled="!emails.length" data-testid="link-add" @click="openLink">添加关联</v-btn>
         </div>
         <v-divider class="mb-1" />
         <div v-if="links.length">
-          <div v-for="(l, i) in links" :key="l.relation.id" class="d-flex align-center py-3" :style="i < links.length - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
-            <v-avatar size="34" color="#F2F2F5" class="me-3">
-              <v-icon icon="mdi-email-outline" size="16" style="color: #6e6e73" />
+          <div v-for="(l, i) in links" :key="l.relation.id" class="d-flex align-center py-3" :style="i < links.length - 1 ? 'border-bottom: 1px solid var(--aa-border)' : ''">
+            <v-avatar size="34" color="var(--aa-surface-2)" class="me-3">
+              <v-icon icon="mdi-email-outline" size="16" style="color: var(--aa-text-2)" />
             </v-avatar>
             <div class="flex-grow-1" style="min-width: 0">
               <div class="text-body-2 font-weight-medium" style="word-break: break-all">{{ l.email.address }}</div>
             </div>
             <v-chip size="small" class="aa-chip">{{ RELATION_LABEL[l.relation.relation_type] }}</v-chip>
-            <v-btn icon="mdi-close" size="x-small" variant="text" class="aa-icon-muted aa-unlink ms-1" @click="removeLink(l.relation.id)" />
+            <v-btn icon="mdi-close" size="x-small" variant="text" class="aa-icon-muted aa-unlink ms-1" @click="removeLink(l.relation.id)"  aria-label="移除" />
           </div>
         </div>
         <div v-else class="aa-subtitle py-3">
@@ -315,7 +399,6 @@ onMounted(load)
         <v-card-text class="px-5">
           <v-text-field v-model="form.nickname" label="账号名称" />
           <v-text-field v-model="form.username" label="用户标识" />
-          <v-text-field v-model="form.login_method" label="登录方式" placeholder="邮箱密码 / Google / Apple" />
           <v-select
             v-model="form.register_status"
             label="注册状态"
@@ -356,7 +439,7 @@ onMounted(load)
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
           <v-btn variant="text" @click="linkDialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="linkBusy" @click="submitLink">建立关联</v-btn>
+          <v-btn color="primary" :loading="linkBusy" data-testid="link-submit" @click="submitLink">建立关联</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -372,6 +455,38 @@ onMounted(load)
           <v-spacer />
           <v-btn variant="text" @click="tagDialog = false">取消</v-btn>
           <v-btn color="primary" :disabled="!selectedTag" @click="addTag">添加</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="methodDialog" persistent>
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加登录方式</v-card-title>
+        <v-card-text class="px-5">
+          <v-select
+            v-model="methodForm.method"
+            label="方式"
+            :items="Object.entries(LOGIN_METHOD_LABEL).map(([value, title]) => ({ value, title }))"
+            data-testid="method-type"
+          />
+          <v-select
+            v-model="methodForm.identifier_kind"
+            label="标识类型"
+            :items="Object.entries(IDENTIFIER_KIND_LABEL).map(([value, title]) => ({ value, title }))"
+            data-testid="method-kind"
+          />
+          <v-text-field
+            v-model="methodForm.identifier"
+            label="标识（可留空）"
+            placeholder="you@example.com"
+            data-testid="method-identifier"
+          />
+          <v-alert v-if="methodError" type="error" variant="tonal" density="compact">{{ methodError }}</v-alert>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="methodDialog = false">取消</v-btn>
+          <v-btn color="primary" :loading="methodBusy" data-testid="method-save" @click="submitMethod">保存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

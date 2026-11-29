@@ -84,6 +84,39 @@ export async function unlockWithRecoveryKey(recoveryKey: string, config: VaultCo
   await verifyAndMount(dek, config)
 }
 
+/**
+ * 换口令：只重新包裹 DEK，不动 DEK 本身。
+ * 因此已加密的条目不用重写，恢复密钥也仍然有效（它包的是同一把 DEK）。
+ * 盐同时换新，避免新旧口令共用同一份派生盐。
+ */
+export async function rewrapWithNewPassphrase(
+  oldPassphrase: string,
+  newPassphrase: string,
+  config: VaultConfig
+): Promise<VaultConfig> {
+  if (newPassphrase.length < 8) throw new Error('新口令至少 8 位')
+
+  const oldKek = await deriveKek(oldPassphrase, unb64(config.salt), config.kdf)
+  let dekRaw: Uint8Array<ArrayBuffer>
+  try {
+    dekRaw = await decrypt(oldKek, config.wrappedPass)
+  } catch {
+    throw new Error('旧口令不正确')
+  }
+
+  const dek = await importDek(dekRaw)
+  const check = fromUtf8(await decrypt(dek, config.verifier))
+  if (check !== VERIFIER_TEXT) throw new Error('旧口令不正确')
+
+  const salt = randomBytes(16)
+  const newKek = await deriveKek(newPassphrase, salt, config.kdf)
+  return {
+    ...config,
+    salt: b64(salt),
+    wrappedPass: await encrypt(newKek, dekRaw)
+  }
+}
+
 /** 每条密文用 AAD 绑定自己的 id，防止被挪用到别的条目 */
 export async function sealItem(itemId: string, plaintext: string): Promise<CipherBlob> {
   if (!dekKey) throw new Error('保险库未解锁')

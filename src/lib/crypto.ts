@@ -18,20 +18,20 @@ export function b64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
-export function unb64(text: string): Uint8Array {
+export function unb64(text: string): Uint8Array<ArrayBuffer> {
   const raw = atob(text)
   const out = new Uint8Array(raw.length)
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
   return out
 }
 
-export function randomBytes(n: number): Uint8Array {
+export function randomBytes(n: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(n)
   crypto.getRandomValues(out)
   return out
 }
 
-export function utf8(text: string): Uint8Array {
+export function utf8(text: string): Uint8Array<ArrayBuffer> {
   return encoder.encode(text)
 }
 
@@ -46,27 +46,28 @@ export interface CipherBlob {
 
 /** 口令 / 恢复密钥 → AES-256 KEK（Argon2id） */
 export async function deriveKek(secret: string, salt: Uint8Array, kdf: KdfParams = DEFAULT_KDF): Promise<CryptoKey> {
-  const raw = argon2id(utf8(secret), salt, { m: kdf.m, t: kdf.t, p: kdf.p, dkLen: 32 })
+  // 复制一份：@noble 返回 Uint8Array<ArrayBufferLike>，WebCrypto 只接受 ArrayBuffer 支撑的视图
+  const raw = new Uint8Array(argon2id(utf8(secret), salt, { m: kdf.m, t: kdf.t, p: kdf.p, dkLen: 32 }))
   return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
 }
 
-export async function importDek(raw: Uint8Array): Promise<CryptoKey> {
+export async function importDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
 }
 
-function gcmParams(iv: Uint8Array, aad?: string): AesGcmParams {
+function gcmParams(iv: Uint8Array<ArrayBuffer>, aad?: string): AesGcmParams {
   const params: AesGcmParams = { name: 'AES-GCM', iv }
   if (aad !== undefined) (params as { additionalData?: Uint8Array }).additionalData = utf8(aad)
   return params
 }
 
-export async function encrypt(key: CryptoKey, data: Uint8Array, aad?: string): Promise<CipherBlob> {
+export async function encrypt(key: CryptoKey, data: Uint8Array<ArrayBuffer>, aad?: string): Promise<CipherBlob> {
   const iv = randomBytes(12)
   const buf = await crypto.subtle.encrypt(gcmParams(iv, aad), key, data)
   return { iv: b64(iv), ct: b64(new Uint8Array(buf)) }
 }
 
-export async function decrypt(key: CryptoKey, blob: CipherBlob, aad?: string): Promise<Uint8Array> {
+export async function decrypt(key: CryptoKey, blob: CipherBlob, aad?: string): Promise<Uint8Array<ArrayBuffer>> {
   const buf = await crypto.subtle.decrypt(gcmParams(unb64(blob.iv), aad), key, unb64(blob.ct))
   return new Uint8Array(buf)
 }

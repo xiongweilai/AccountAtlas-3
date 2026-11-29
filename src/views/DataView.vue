@@ -156,22 +156,24 @@ onMounted(loadBatches)
 
     <v-card class="pa-5 mb-4">
       <div class="d-flex align-center">
-        <v-icon icon="mdi-database-arrow-down-outline" size="20" class="me-2" style="color: #6e6e73" />
+        <v-icon icon="mdi-database-arrow-down-outline" size="20" class="me-2" style="color: var(--aa-text-2)" />
         <span class="text-body-1 font-weight-bold flex-grow-1">导出备份</span>
-        <v-btn color="primary" variant="tonal" :loading="exportBusy" @click="doExport">导出 JSON</v-btn>
+        <v-btn color="primary" variant="tonal" :loading="exportBusy" data-testid="backup-export" @click="doExport">导出 JSON</v-btn>
       </div>
       <v-divider class="my-3" />
-      <div class="aa-subtitle">包含软件、账号、邮箱、关系与保险库密文。密文需要原口令才能解开，导出文件请离线保存。</div>
+      <div class="aa-subtitle">
+        包含软件、账号、邮箱、关系、标签、登录方式与保险库密文（备份格式 v3）。密文需要原口令才能解开，导出文件请离线保存。
+      </div>
     </v-card>
 
     <v-card class="pa-5 mb-4">
       <div class="d-flex align-center">
-        <v-icon icon="mdi-tray-arrow-up" size="20" class="me-2" style="color: #6e6e73" />
+        <v-icon icon="mdi-tray-arrow-up" size="20" class="me-2" style="color: var(--aa-text-2)" />
         <span class="text-body-1 font-weight-bold flex-grow-1">导入数据</span>
         <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" @click="pickFile">选择文件</v-btn>
       </div>
       <v-divider class="my-3" />
-      <input ref="fileInput" type="file" accept=".xlsx,.xls,.csv,.json,.txt" style="display: none" @change="onFile" />
+      <input ref="fileInput" type="file" accept=".xlsx,.xls,.csv,.json,.txt" style="display: none" data-testid="import-input" @change="onFile" />
 
       <div v-if="!sheet" class="aa-subtitle">
         支持的列会自动识别：邮箱、软件、账号名称、用户名、登录方式、备注。导入不会覆盖已有记录，重复项按“同软件 + 同账号名”跳过。
@@ -202,18 +204,18 @@ onMounted(loadBatches)
           <table style="width: 100%; border-collapse: collapse; font-size: 12px">
             <thead>
               <tr>
-                <th v-for="h in sheet.headers" :key="h" style="text-align: left; padding: 6px; border-bottom: 1px solid #ececf1; white-space: nowrap">{{ h }}</th>
+                <th v-for="h in sheet.headers" :key="h" style="text-align: left; padding: 6px; border-bottom: 1px solid var(--aa-border); white-space: nowrap">{{ h }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(row, i) in sheet.rows.slice(0, 3)" :key="i">
-                <td v-for="h in sheet.headers" :key="h" style="padding: 6px; border-bottom: 1px solid #f4f4f7; white-space: nowrap">{{ row[h] }}</td>
+                <td v-for="h in sheet.headers" :key="h" style="padding: 6px; border-bottom: 1px solid var(--aa-border); white-space: nowrap">{{ row[h] }}</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <v-btn class="mt-4" color="primary" :loading="importBusy" @click="doImport">执行导入</v-btn>
+        <v-btn class="mt-4" color="primary" :loading="importBusy" data-testid="import-run" @click="doImport">执行导入</v-btn>
       </template>
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
@@ -224,12 +226,12 @@ onMounted(loadBatches)
 
     <v-card class="pa-5 mb-4">
       <div class="d-flex align-center">
-        <v-icon icon="mdi-cached" size="20" class="me-2" style="color: #6e6e73" />
+        <v-icon icon="mdi-cached" size="20" class="me-2" style="color: var(--aa-text-2)" />
         <span class="text-body-1 font-weight-bold flex-grow-1">从备份恢复</span>
         <v-btn color="primary" variant="tonal" @click="pickBackup">选择备份</v-btn>
       </div>
       <v-divider class="my-3" />
-      <input ref="backupInput" type="file" accept=".json" style="display: none" @change="onBackupFile" />
+      <input ref="backupInput" type="file" accept=".json" style="display: none" data-testid="backup-input" @change="onBackupFile" />
       <div v-if="!backupPreview" class="aa-subtitle">
         选择之前导出的 JSON。恢复会保留原有结构、跳过重复项，保险库密文原样带回（仍需原口令解锁）。
       </div>
@@ -239,11 +241,16 @@ onMounted(loadBatches)
           <v-chip size="small" class="aa-chip">账号 {{ backupPreview.counts.accounts }}</v-chip>
           <v-chip size="small" class="aa-chip">邮箱 {{ backupPreview.counts.emails }}</v-chip>
           <v-chip size="small" class="aa-chip">关系 {{ backupPreview.counts.relations }}</v-chip>
+          <v-chip size="small" class="aa-chip">标签 {{ backupPreview.counts.tags }}</v-chip>
+          <v-chip size="small" class="aa-chip">登录方式 {{ backupPreview.counts.methods }}</v-chip>
           <v-chip size="small" class="aa-chip">密文 {{ backupPreview.counts.secrets }}</v-chip>
         </div>
+        <v-alert v-if="backupPreview.legacy" type="warning" variant="tonal" density="compact" class="mt-3">
+          这是旧版备份（v2），不含标签与登录方式；恢复后这两类数据为空。
+        </v-alert>
         <div class="d-flex mt-3" style="gap: 8px">
           <v-btn variant="text" @click="backupPreview = null">取消</v-btn>
-          <v-btn color="primary" :loading="backupBusy" @click="doRestore">确认恢复</v-btn>
+          <v-btn color="primary" :loading="backupBusy" data-testid="backup-restore" @click="doRestore">确认恢复</v-btn>
         </div>
       </template>
       <v-alert v-if="backupError" type="error" variant="tonal" density="compact" class="mt-3">{{ backupError }}</v-alert>
@@ -256,13 +263,13 @@ onMounted(loadBatches)
       <div class="text-body-1 font-weight-bold mb-1">导入批次</div>
       <div class="aa-subtitle mb-3">每次导入都留档，可以整批撤销</div>
       <div v-if="batches.length">
-        <div v-for="(b, i) in batches" :key="b.id" class="d-flex align-center py-3" :style="i < batches.length - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
+        <div v-for="(b, i) in batches" :key="b.id" class="d-flex align-center py-3" :style="i < batches.length - 1 ? 'border-bottom: 1px solid var(--aa-border)' : ''">
           <div class="flex-grow-1" style="min-width: 0">
             <div class="text-body-2 font-weight-medium" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ b.filename }}</div>
             <div class="aa-subtitle">{{ b.format }} · 新增 {{ b.inserted }} · 跳过 {{ b.skipped }} · {{ new Date(b.created_at).toLocaleString('zh-CN') }}</div>
           </div>
           <v-chip v-if="b.undone_at" size="x-small" class="aa-chip">已撤销</v-chip>
-          <v-btn v-else variant="text" size="small" color="error" @click="undo(b)">撤销</v-btn>
+          <v-btn v-else variant="text" size="small" color="error" data-testid="batch-undo" @click="undo(b)">撤销</v-btn>
         </div>
       </div>
       <div v-else class="aa-subtitle">还没有导入记录</div>

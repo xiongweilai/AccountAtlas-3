@@ -2,9 +2,50 @@
 import { useRouter } from 'vue-router'
 import { hasConfig } from '../lib/supabase'
 import { useSessionStore } from '../stores/session'
+import { useThemeStore, type ThemeMode } from '../stores/theme'
+import { ref } from 'vue'
 
 const session = useSessionStore()
+const theme = useThemeStore()
 const router = useRouter()
+
+const themeOptions: { label: string; value: ThemeMode }[] = [
+  { label: '跟随系统', value: 'auto' },
+  { label: '浅色', value: 'light' },
+  { label: '深色', value: 'dark' }
+]
+
+const pwOpen = ref(false)
+const pwBusy = ref(false)
+const pwError = ref('')
+const pwNotice = ref('')
+const pwForm = ref({ current: '', next: '', confirm: '' })
+
+function openPassword() {
+  pwForm.value = { current: '', next: '', confirm: '' }
+  pwError.value = ''
+  pwNotice.value = ''
+  pwOpen.value = true
+}
+
+async function submitPassword() {
+  pwError.value = ''
+  if (pwForm.value.next !== pwForm.value.confirm) {
+    pwError.value = '两次输入不一致'
+    return
+  }
+  pwBusy.value = true
+  try {
+    await session.changePassword(pwForm.value.current, pwForm.value.next)
+    pwOpen.value = false
+    pwForm.value = { current: '', next: '', confirm: '' }
+    pwNotice.value = '登录密码已更新，下次登录请使用新密码。'
+  } catch (e) {
+    pwError.value = e instanceof Error ? e.message : '修改失败'
+  } finally {
+    pwBusy.value = false
+  }
+}
 
 async function signOut() {
   await session.signOut()
@@ -16,6 +57,27 @@ async function signOut() {
   <div class="aa-page">
     <h1 class="text-h5 font-weight-bold mb-5">设置</h1>
 
+    <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">外观</p>
+    <v-card class="mb-5">
+      <v-card-text>
+        <div class="text-body-2 font-weight-medium">主题</div>
+        <div class="aa-subtitle mb-3">跟随系统时，随设备的深浅色设置自动切换</div>
+        <v-btn-toggle
+          :model-value="theme.mode"
+          density="compact"
+          variant="outlined"
+          divided
+          mandatory
+          class="d-flex w-100"
+          @update:model-value="(v) => v && theme.set(v as ThemeMode)"
+        >
+          <v-btn v-for="o in themeOptions" :key="o.value" :value="o.value" size="small" class="flex-grow-1 text-none">
+            {{ o.label }}
+          </v-btn>
+        </v-btn-toggle>
+      </v-card-text>
+    </v-card>
+
     <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">账号</p>
     <v-card class="mb-5">
       <v-list>
@@ -26,8 +88,19 @@ async function signOut() {
           title="云端"
           :subtitle="hasConfig ? 'Supabase 已连接 · ca-central-1' : '未配置'"
         />
+        <v-divider class="ms-16" />
+        <v-list-item
+          prepend-icon="mdi-lock-outline"
+          title="修改登录密码"
+          subtitle="进入 Atlas 的登录密码（与保险库口令相互独立）"
+          data-testid="password-open"
+          @click="openPassword"
+        />
       </v-list>
       <v-card-actions class="px-4 pb-4">
+        <v-alert v-if="pwNotice" type="success" variant="tonal" density="compact" class="mb-3" data-testid="password-notice">
+          {{ pwNotice }}
+        </v-alert>
         <v-btn block variant="tonal" color="error" prepend-icon="mdi-logout" @click="signOut">退出登录</v-btn>
       </v-card-actions>
     </v-card>
@@ -35,36 +108,100 @@ async function signOut() {
     <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">数据</p>
     <v-card class="mb-5">
       <v-list>
-        <v-list-item prepend-icon="mdi-database-arrow-down-outline" title="导入与备份" subtitle="表格导入、导出与从备份恢复" @click="router.push('/data')" />
+        <v-list-item
+          prepend-icon="mdi-database-arrow-down-outline"
+          title="导入与备份"
+          subtitle="表格导入、导出与从备份恢复"
+          @click="router.push('/data')"
+        />
         <v-divider class="ms-16" />
-        <v-list-item prepend-icon="mdi-clipboard-text-outline" title="待办" subtitle="该补的、该验证的" @click="router.push('/todos')" />
+        <v-list-item
+          prepend-icon="mdi-clipboard-text-outline"
+          title="待办"
+          subtitle="该补的、该验证的"
+          @click="router.push('/todos')"
+        />
         <v-divider class="ms-16" />
-        <v-list-item prepend-icon="mdi-link-variant" title="关联中心" subtitle="登录 / 绑定 / 恢复关系" @click="router.push('/relations')" />
+        <v-list-item
+          prepend-icon="mdi-link-variant"
+          title="关联中心"
+          subtitle="登录 / 绑定 / 恢复关系，列表与关系图"
+          @click="router.push('/relations')"
+        />
         <v-divider class="ms-16" />
-        <v-list-item prepend-icon="mdi-circle" title="标签" subtitle="按自己的习惯分类" @click="router.push('/tags')" />
+        <v-list-item
+          prepend-icon="mdi-magnify"
+          title="全局搜索"
+          subtitle="按名称、地址、用户标识查"
+          @click="router.push('/search')"
+        />
+        <v-divider class="ms-16" />
+        <v-list-item
+          prepend-icon="mdi-circle"
+          title="标签"
+          subtitle="按自己的习惯分类"
+          @click="router.push('/tags')"
+        />
+        <v-divider class="ms-16" />
+        <v-list-item
+          prepend-icon="mdi-delete-restore-outline"
+          title="回收站"
+          subtitle="恢复或彻底删除已删的软件、账号、邮箱"
+          @click="router.push('/trash')"
+        />
       </v-list>
     </v-card>
 
     <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">安全</p>
     <v-card class="mb-5">
-      <div class="aa-empty">
-        <div class="aa-empty-icon"><v-icon icon="mdi-shield-lock-outline" size="24" /></div>
-        <div class="aa-empty-title">保险库尚未初始化</div>
-        <div class="aa-empty-desc">P2 接入口令、Argon2id 派生、AES-256-GCM 与恢复密钥。</div>
-      </div>
-    </v-card>
-
-    <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">数据</p>
-    <v-card class="mb-5">
-      <div class="aa-empty">
-        <div class="aa-empty-icon"><v-icon icon="mdi-database-arrow-down-outline" size="24" /></div>
-        <div class="aa-empty-title">导入与备份</div>
-        <div class="aa-empty-desc">P4 接入 XLSX / CSV / JSON / HTML / TXT 智能导入与批次撤销。</div>
-      </div>
+      <v-list>
+        <v-list-item
+          prepend-icon="mdi-shield-lock-outline"
+          title="保险库"
+          subtitle="Argon2id 派生 · AES-256-GCM · 密文上云"
+          @click="router.push('/vault')"
+        />
+      </v-list>
     </v-card>
 
     <v-alert type="info" variant="tonal" density="compact" icon="mdi-information-outline">
-      Account Atlas 3 · P1 · 所有表启用行级权限，只有本人能读写自己的数据。
+      Account Atlas 3 · 17 张表全部启用行级权限（RLS），只有你能读写自己的数据；保险库内容在浏览器内加密后才上云。
     </v-alert>
+
+    <v-dialog v-model="pwOpen" persistent>
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">修改登录密码</v-card-title>
+        <v-card-text class="px-5">
+          <v-text-field
+            v-model="pwForm.current"
+            label="当前密码"
+            type="password"
+            autocomplete="current-password"
+            data-testid="password-current"
+          />
+          <v-text-field
+            v-model="pwForm.next"
+            label="新密码（至少 8 位）"
+            type="password"
+            autocomplete="new-password"
+            data-testid="password-next"
+          />
+          <v-text-field
+            v-model="pwForm.confirm"
+            label="再输入一次"
+            type="password"
+            autocomplete="new-password"
+            data-testid="password-confirm"
+          />
+          <v-alert v-if="pwError" type="error" variant="tonal" density="compact">{{ pwError }}</v-alert>
+          <div class="aa-subtitle mt-2">改的是登录 Supabase 的密码；保险库口令是另一套，需要在保险库里单独修改。</div>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="pwOpen = false">取消</v-btn>
+          <v-btn color="primary" :loading="pwBusy" data-testid="password-save" @click="submitPassword">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>

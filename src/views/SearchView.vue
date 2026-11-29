@@ -38,12 +38,20 @@ onMounted(async () => {
 <template>
   <div class="aa-page">
     <div class="d-flex align-center mb-4">
-      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()"  aria-label="返回" />
       <div class="mx-auto text-center"><span class="text-body-2 font-weight-medium" style="color: var(--aa-text-2)">搜索</span></div>
       <div style="width: 36px" />
     </div>
 
-    <v-text-field v-model="q" placeholder="搜索软件、账号、邮箱" prepend-inner-icon="mdi-magnify" clearable autofocus />
+    <h1 class="aa-sr-only">搜索</h1>
+    <v-text-field
+      v-model="q"
+      placeholder="搜索软件、账号、邮箱"
+      prepend-inner-icon="mdi-magnify"
+      clearable
+      autofocus
+      aria-label="搜索软件、账号、邮箱"
+    />
 
     <v-card v-if="loading"><v-card-text class="text-center py-8"><v-progress-circular indeterminate size="26" /></v-card-text></v-card>
 
@@ -53,7 +61,7 @@ onMounted(async () => {
         <v-card class="mb-4">
           <v-list>
             <v-list-item v-for="s in hitSoftware" :key="s.id" @click="router.push(`/software/${s.id}`)">
-              <template #prepend><v-avatar size="36" color="#F2F2F5"><span class="text-body-2 font-weight-bold" style="color: #6e6e73">{{ s.name.slice(0, 1) }}</span></v-avatar></template>
+              <template #prepend><v-avatar size="36" color="var(--aa-surface-2)"><span class="text-body-2 font-weight-bold" style="color: var(--aa-text-2)">{{ s.name.slice(0, 1) }}</span></v-avatar></template>
               <v-list-item-title>{{ s.name }}</v-list-item-title>
               <v-list-item-subtitle>{{ s.category || '未分类' }}</v-list-item-subtitle>
             </v-list-item>
@@ -66,7 +74,7 @@ onMounted(async () => {
         <v-card class="mb-4">
           <v-list>
             <v-list-item v-for="a in hitAccounts" :key="a.id" @click="router.push(`/accounts/${a.id}`)">
-              <template #prepend><v-avatar size="36" color="#F2F2F5"><v-icon icon="mdi-account-outline" size="16" style="color: #6e6e73" /></v-avatar></template>
+              <template #prepend><v-avatar size="36" color="var(--aa-surface-2)"><v-icon icon="mdi-account-outline" size="16" style="color: var(--aa-text-2)" /></v-avatar></template>
               <v-list-item-title>{{ a.nickname }}</v-list-item-title>
               <v-list-item-subtitle>{{ softwareName(a.software_id) }}{{ a.username ? ' · ' + a.username : '' }}</v-list-item-subtitle>
             </v-list-item>
@@ -79,7 +87,7 @@ onMounted(async () => {
         <v-card class="mb-4">
           <v-list>
             <v-list-item v-for="e in hitEmails" :key="e.id" @click="router.push('/emails')">
-              <template #prepend><v-avatar size="36" color="#F2F2F5"><v-icon icon="mdi-email-outline" size="16" style="color: #6e6e73" /></v-avatar></template>
+              <template #prepend><v-avatar size="36" color="var(--aa-surface-2)"><v-icon icon="mdi-email-outline" size="16" style="color: var(--aa-text-2)" /></v-avatar></template>
               <v-list-item-title>{{ e.address }}</v-list-item-title>
               <v-list-item-subtitle>{{ e.provider || '未填服务商' }}</v-list-item-subtitle>
             </v-list-item>

@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else-if="items.length">
-      <div v-for="(item, i) in items" :key="item.id" class="py-3" :style="i < items.length - 1 ? 'border-bottom: 1px solid #ececf1' : ''">
+      <div v-for="(item, i) in items" :key="item.id" class="py-3" :style="i < items.length - 1 ? 'border-bottom: 1px solid var(--aa-border)' : ''">
         <div class="d-flex align-center">
           <div class="flex-grow-1" style="min-width: 0; padding-right: 8px">
             <div class="text-body-2 font-weight-medium" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ item.label }}</div>
@@ -237,9 +237,9 @@ onBeforeUnmount(() => {
             <v-chip size="x-small" class="aa-chip">{{ codes[item.id]?.remaining ?? 0 }}s</v-chip>
           </template>
           <div v-else class="mono me-2" style="font-size: 13px">{{ revealed[item.id] ?? '••••••••' }}</div>
-          <v-btn v-if="item.item_type !== 'totp'" icon="mdi-eye-outline" size="small" variant="text" class="aa-reveal" @click="toggleReveal(item)" />
-          <v-btn icon="mdi-content-copy" size="small" variant="text" @click="copy(item)" />
-          <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(item)" />
+          <v-btn v-if="item.item_type !== 'totp'" icon="mdi-eye-outline" size="small" variant="text" class="aa-reveal" @click="toggleReveal(item)"  aria-label="显示或隐藏" />
+          <v-btn icon="mdi-content-copy" size="small" variant="text" @click="copy(item)"  aria-label="复制" />
+          <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(item)"  aria-label="删除" />
         </div>
       </div>
     </div>

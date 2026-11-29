@@ -9,11 +9,11 @@
   --aa-surface: #ffffff;
   --aa-surface-2: #f2f2f5;
   --aa-text: #1d1d1f;
-  --aa-text-2: #6e6e73;
-  --aa-text-3: #8e8e93;
+  --aa-text-2: #5f5f66;
+  --aa-text-3: #6e6e73;
   --aa-border: #e6e6eb;
-  --aa-primary: #1a73e8;
-  --aa-primary-soft: rgba(26, 115, 232, 0.09);
+  --aa-primary: #1768d6;
+  --aa-primary-soft: rgba(23, 104, 214, 0.09);
   --aa-danger: #d93025;
   --aa-radius: 16px;
 }
@@ -204,7 +204,7 @@ body {
 
 /* 分隔线：极细、低对比 */
 .v-divider {
-  border-color: #ececf1 !important;
+  border-color: var(--aa-border) !important;
   opacity: 1 !important;
 }
 
@@ -215,7 +215,7 @@ body {
 }
 
 .v-bottom-navigation .v-btn {
-  color: #8e8e93;
+  color: var(--aa-text-3);
 }
 
 .v-bottom-navigation .v-btn--active,
@@ -226,7 +226,7 @@ body {
 
 /* 次要操作图标：默认中性，hover 才提示危险 */
 .aa-icon-muted {
-  color: #b0b0b6 !important;
+  color: var(--aa-text-3) !important;
 }
 
 .aa-icon-muted:hover {
@@ -235,7 +235,7 @@ body {
 
 /* App Bar 底线更轻 */
 .v-app-bar.v-toolbar {
-  border-bottom: 1px solid #ececf1 !important;
+  border-bottom: 1px solid var(--aa-border) !important;
 }
 
 /* 终版微调：更大的圆角与更克制的层级 */
@@ -269,7 +269,7 @@ body {
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.14em;
-  color: #8e8e93;
+  color: var(--aa-text-3);
 }
 
 .aa-display {
@@ -290,7 +290,7 @@ body {
 .aa-section-label {
   font-size: 13px;
   font-weight: 500;
-  color: #6e6e73;
+  color: var(--aa-text-2);
 }
 
 .aa-big-number {
@@ -304,7 +304,7 @@ body {
 .aa-big-label {
   margin-top: 6px;
   font-size: 13px;
-  color: #6e6e73;
+  color: var(--aa-text-2);
 }
 
 .aa-grid-card {
@@ -327,13 +327,13 @@ body {
 .aa-grid-desc {
   margin-top: 2px;
   font-size: 12.5px;
-  color: #6e6e73;
+  color: var(--aa-text-2);
   line-height: 1.45;
 }
 
 .aa-chip {
-  background: #f2f2f5 !important;
-  color: #3c3c43 !important;
+  background: var(--aa-surface-2) !important;
+  color: var(--aa-text) !important;
   font-weight: 500;
 }
 
@@ -355,7 +355,7 @@ body {
 /* 待处理标签：只用暖色提示，不被 .aa-chip 覆盖 */
 .aa-chip-warn {
   background: #ffe9d9 !important;
-  color: #b45309 !important;
+  color: #92400e !important;
   font-weight: 500;
 }
 
@@ -397,7 +397,7 @@ body {
 
 .aa-kv-label {
   font-size: 13px;
-  color: #6e6e73;
+  color: var(--aa-text-2);
   flex: none;
 }
 
@@ -409,9 +409,9 @@ body {
 
 /* 描边按钮：浅灰边框更接近参考稿 */
 .v-btn--variant-outlined {
-  border-color: #dadce0 !important;
+  border-color: var(--aa-border) !important;
   border-width: 1px !important;
-  color: #202124 !important;
+  color: var(--aa-text) !important;
 }
 
 .v-btn--variant-outlined .v-btn__overlay {
@@ -426,4 +426,100 @@ body {
 .aa-todo .v-list-item-title {
   white-space: normal;
   line-height: 1.35;
+}
+
+/* 屏幕阅读器专用：视觉上不可见，但仍进入无障碍树。
+   用于那些视觉上由其他元素承担标题作用的页面（保险库、搜索）。 */
+.aa-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 页面进场：轻微上浮 + 淡入。离场不加动画，避免切页变慢。
+   prefers-reduced-motion 的全局规则会把时长压到 0.01ms，此处无需特判。 */
+.aa-page-enter-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.aa-page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+/* ===== 暗色主题 =====
+   切换方式：document.documentElement.dataset.theme = 'dark' | 'light'
+   由 src/stores/theme.ts 写入；Vuetify 主题名同步切到 atlasDark。
+   这里只覆盖"结构性"颜色，语义强调色（分类色块、成功/警告）保持不变。
+*/
+:root[data-theme='dark'] {
+  --aa-bg: #0f0f11;
+  --aa-surface: #1c1c1f;
+  --aa-surface-2: #26262a;
+  --aa-text: #e8e8ea;
+  --aa-text-2: #a8a8ae;
+  --aa-text-3: #85858b;
+  --aa-border: #33333a;
+  --aa-primary: #6ba1f8;
+  --aa-primary-soft: rgba(107, 161, 248, 0.14);
+  --aa-danger: #f28b82;
+}
+
+html[data-theme='dark'],
+html[data-theme='dark'] body {
+  background: var(--aa-bg);
+  color: var(--aa-text);
+}
+
+:root[data-theme='dark'] .v-app-bar {
+  background: rgba(18, 18, 20, 0.9) !important;
+  border-bottom-color: var(--aa-border) !important;
+}
+
+:root[data-theme='dark'] .v-app-bar.v-toolbar {
+  border-bottom: 1px solid var(--aa-border) !important;
+}
+
+:root[data-theme='dark'] .v-bottom-navigation {
+  background: rgba(18, 18, 20, 0.94) !important;
+  border-top-color: var(--aa-border);
+}
+
+:root[data-theme='dark'] .v-bottom-navigation .v-btn {
+  color: var(--aa-text-3);
+}
+
+:root[data-theme='dark'] .v-divider {
+  border-color: var(--aa-border) !important;
+}
+
+:root[data-theme='dark'] .v-btn--variant-outlined {
+  border-color: #3a3a42 !important;
+  color: var(--aa-text) !important;
+}
+
+:root[data-theme='dark'] .aa-chip {
+  background: var(--aa-surface-2) !important;
+  color: #d8d8dc !important;
+}
+
+:root[data-theme='dark'] .aa-chip-warn {
+  background: #3a2a17 !important;
+  color: #fdd663 !important;
+}
+
+:root[data-theme='dark'] .aa-chip-ok {
+  background: #17301f !important;
+  color: #81c995 !important;
+}
+
+/* 保险库恢复密钥的黑底块在暗色下要稍微提亮，否则贴住背景 */
+:root[data-theme='dark'] .aa-empty-icon {
+  background: var(--aa-surface-2);
 }

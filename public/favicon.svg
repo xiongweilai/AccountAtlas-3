@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Account Atlas">
+  <rect width="64" height="64" rx="14" fill="#1768D6" />
+  <path d="M32 11 L46.7 19.5 L46.7 36.5 L32 45 L17.3 36.5 L17.3 19.5 Z"
+        fill="none" stroke="#FFFFFF" stroke-width="5.5" stroke-linejoin="round" />
+  <circle cx="32" cy="28" r="6" fill="#FFFFFF" />
+</svg>

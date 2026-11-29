@@ -37,11 +37,11 @@ onMounted(async () => {
         <template v-for="(t, i) in todos" :key="t.id">
           <v-list-item @click="router.push(t.route)">
             <template #prepend>
-              <v-avatar size="36" color="#F2F2F5">
+              <v-avatar size="36" color="var(--aa-surface-2)">
                 <v-icon
                   :icon="t.kind === 'register' ? 'mdi-clipboard-text-outline' : t.kind === 'verify' ? 'mdi-email-outline' : t.kind === 'email' ? 'mdi-link-variant' : 'mdi-shield-lock-outline'"
                   size="17"
-                  style="color: #6e6e73"
+                  style="color: var(--aa-text-2)"
                 />
               </v-avatar>
             </template>
@@ -49,7 +49,7 @@ onMounted(async () => {
             <v-list-item-subtitle>{{ t.detail }}</v-list-item-subtitle>
             <template #append>
               <v-chip size="x-small" :class="t.severity === 'warn' ? 'aa-chip-warn' : 'aa-chip'">{{ t.severity === 'warn' ? '待处理' : '可完善' }}</v-chip>
-              <v-icon icon="mdi-chevron-right" size="16" color="#C4C4C9" class="ms-2" />
+              <v-icon icon="mdi-chevron-right" size="16" color="var(--aa-text-3)" class="ms-2" />
             </template>
           </v-list-item>
           <v-divider v-if="i < todos.length - 1" class="ms-14" />

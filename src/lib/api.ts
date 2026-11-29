@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { VAULT_ITEM_LABEL } from './vaultApi'
 
 const now = () => Date.now()
 
@@ -91,7 +92,20 @@ export async function createEmail(input: {
 }
 
 export async function deleteEmail(id: string): Promise<void> {
-  const res = await supabase.from('emails').update({ deleted_at: now(), updated_at: now() }).eq('id', id)
+  const t = now()
+  // 邮箱没了，指向它的关联关系也失去意义；不做这步账号详情会继续显示一个已删邮箱
+  const rel = await supabase
+    .from('relations')
+    .update({ deleted_at: t, updated_at: t })
+    .eq('target_type', 'email')
+    .eq('target_id', id)
+  if (rel.error) throw new Error(rel.error.message)
+
+  // 标签关联没有外键级联，随对象一起清掉，避免留下悬空引用
+  const tl = await supabase.from('tag_links').delete().eq('target_type', 'email').eq('target_id', id)
+  if (tl.error) throw new Error(tl.error.message)
+
+  const res = await supabase.from('emails').update({ deleted_at: t, updated_at: t }).eq('id', id)
   if (res.error) throw new Error(res.error.message)
 }
 
@@ -138,7 +152,11 @@ export async function createSoftware(input: {
 }
 
 export async function deleteSoftware(id: string): Promise<void> {
-  const res = await supabase.from('software').update({ deleted_at: now(), updated_at: now() }).eq('id', id)
+  const t = now()
+  // 账号不随软件删除（界面文案已声明），但软件自己的标签关联要清掉
+  const tl = await supabase.from('tag_links').delete().eq('target_type', 'software').eq('target_id', id)
+  if (tl.error) throw new Error(tl.error.message)
+  const res = await supabase.from('software').update({ deleted_at: t, updated_at: t }).eq('id', id)
   if (res.error) throw new Error(res.error.message)
 }
 
@@ -272,7 +290,25 @@ export async function updateAccount(
 }
 
 export async function deleteAccount(id: string): Promise<void> {
-  const res = await supabase.from('accounts').update({ deleted_at: now(), updated_at: now() }).eq('id', id)
+  const t = now()
+  // 账号没了，挂在它身上的关系 / 登录方式 / 标签关联都失去意义。
+  // 不做这一步的话，关系页会把这些残条当成"其他关系"显示出来。
+  const rel = await supabase
+    .from('relations')
+    .update({ deleted_at: t, updated_at: t })
+    .or(`source_id.eq.${id},target_id.eq.${id}`)
+  if (rel.error) throw new Error(rel.error.message)
+
+  const methods = await supabase
+    .from('account_login_methods')
+    .update({ deleted_at: t, updated_at: t })
+    .eq('account_id', id)
+  if (methods.error) throw new Error(methods.error.message)
+
+  const tl = await supabase.from('tag_links').delete().eq('target_type', 'account').eq('target_id', id)
+  if (tl.error) throw new Error(tl.error.message)
+
+  const res = await supabase.from('accounts').update({ deleted_at: t, updated_at: t }).eq('id', id)
   if (res.error) throw new Error(res.error.message)
 }
 
@@ -365,6 +401,239 @@ export async function unlinkTag(linkId: string): Promise<void> {
   if (res.error) throw new Error(res.error.message)
 }
 
+/* ---------------- 登录方式（结构化，多条） ---------------- */
+
+export type LoginMethodType = 'password' | 'google' | 'github' | 'apple' | 'sso' | 'other'
+export type IdentifierKind = 'email' | 'username' | 'phone'
+
+export const LOGIN_METHOD_LABEL: Record<LoginMethodType, string> = {
+  password: '密码',
+  google: 'Google',
+  github: 'GitHub',
+  apple: 'Apple',
+  sso: 'SSO',
+  other: '其他'
+}
+
+export const IDENTIFIER_KIND_LABEL: Record<IdentifierKind, string> = {
+  email: '邮箱',
+  username: '用户名',
+  phone: '手机号'
+}
+
+export interface LoginMethodRow {
+  id: string
+  account_id: string
+  method: LoginMethodType
+  identifier: string
+  identifier_kind: IdentifierKind
+  is_primary: boolean
+  created_at: number
+}
+
+export async function listLoginMethods(accountId: string): Promise<LoginMethodRow[]> {
+  const res = await supabase
+    .from('account_login_methods')
+    .select('id,account_id,method,identifier,identifier_kind,is_primary,created_at')
+    .eq('account_id', accountId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: true })
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as LoginMethodRow[]
+}
+
+export async function addLoginMethod(
+  accountId: string,
+  input: { method: LoginMethodType; identifier: string; identifier_kind: IdentifierKind; is_primary?: boolean }
+): Promise<LoginMethodRow> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const t = now()
+
+  const res = await supabase
+    .from('account_login_methods')
+    .insert({
+      user_id: userId,
+      account_id: accountId,
+      method: input.method,
+      identifier: input.identifier.trim(),
+      identifier_kind: input.identifier_kind,
+      is_primary: input.is_primary ?? false,
+      created_at: t,
+      updated_at: t
+    })
+    .select('id,account_id,method,identifier,identifier_kind,is_primary,created_at')
+    .single()
+  if (res.error) throw new Error(res.error.message)
+  return res.data as LoginMethodRow
+}
+
+export async function deleteLoginMethod(id: string): Promise<void> {
+  const res = await supabase
+    .from('account_login_methods')
+    .update({ deleted_at: now(), updated_at: now() })
+    .eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+/* ---------------- 回收站（软删除记录的归宿） ---------------- */
+
+export type TrashKind = 'software' | 'account' | 'email' | 'vault_item'
+
+export interface TrashItem {
+  kind: TrashKind
+  id: string
+  title: string
+  subtitle: string
+  deletedAt: number
+}
+
+const TRASH_KIND_LABEL: Record<TrashKind, string> = {
+  software: '软件',
+  account: '账号',
+  email: '邮箱',
+  vault_item: '保险库条目'
+}
+
+export function trashKindLabel(kind: TrashKind): string {
+  return TRASH_KIND_LABEL[kind]
+}
+
+export async function listTrash(): Promise<TrashItem[]> {
+  const [sw, acc, em, vi] = await Promise.all([
+    supabase.from('software').select('id,name,deleted_at').not('deleted_at', 'is', null),
+    supabase.from('accounts').select('id,nickname,deleted_at').not('deleted_at', 'is', null),
+    supabase.from('emails').select('id,address,deleted_at').not('deleted_at', 'is', null),
+    supabase.from('vault_items').select('id,label,item_type,deleted_at').not('deleted_at', 'is', null)
+  ])
+  for (const r of [sw, acc, em, vi]) {
+    if (r.error) throw new Error(r.error.message)
+  }
+
+  const items: TrashItem[] = [
+    ...((sw.data ?? []) as { id: string; name: string; deleted_at: number }[]).map((r) => ({
+      kind: 'software' as const,
+      id: r.id,
+      title: r.name || '未命名软件',
+      subtitle: '软件',
+      deletedAt: r.deleted_at
+    })),
+    ...((acc.data ?? []) as { id: string; nickname: string; deleted_at: number }[]).map((r) => ({
+      kind: 'account' as const,
+      id: r.id,
+      title: r.nickname || '未命名账号',
+      subtitle: '账号',
+      deletedAt: r.deleted_at
+    })),
+    ...((em.data ?? []) as { id: string; address: string; deleted_at: number }[]).map((r) => ({
+      kind: 'email' as const,
+      id: r.id,
+      title: r.address || '未填地址',
+      subtitle: '邮箱',
+      deletedAt: r.deleted_at
+    })),
+    ...((vi.data ?? []) as { id: string; label: string; item_type: string; deleted_at: number }[]).map((r) => ({
+      kind: 'vault_item' as const,
+      id: r.id,
+      // 只显示标题与类型，密文本体不参与列表展示
+      title: r.label || '未命名密文',
+      subtitle: VAULT_ITEM_LABEL[r.item_type as keyof typeof VAULT_ITEM_LABEL] ?? '密文',
+      deletedAt: r.deleted_at
+    }))
+  ]
+
+  return items.sort((a, b) => b.deletedAt - a.deletedAt)
+}
+
+/** 恢复账号时，把它当初被级联软删的关系与登录方式一并恢复（两端都还在的前提下） */
+async function restoreAccountCascade(id: string, t: number): Promise<number> {
+  const [relRes, mailRes] = await Promise.all([
+    supabase.from('relations').select('id,target_id').eq('source_id', id).not('deleted_at', 'is', null),
+    supabase.from('emails').select('id').is('deleted_at', null)
+  ])
+  const alive = new Set(((mailRes.data ?? []) as { id: string }[]).map((r) => r.id))
+  const ids = ((relRes.data ?? []) as { id: string; target_id: string }[])
+    .filter((r) => alive.has(r.target_id))
+    .map((r) => r.id)
+  if (ids.length) {
+    const upd = await supabase.from('relations').update({ deleted_at: null, updated_at: t }).in('id', ids)
+    if (upd.error) throw new Error(upd.error.message)
+  }
+
+  const lm = await supabase
+    .from('account_login_methods')
+    .update({ deleted_at: null, updated_at: t })
+    .eq('account_id', id)
+    .not('deleted_at', 'is', null)
+  if (lm.error) throw new Error(lm.error.message)
+
+  return ids.length
+}
+
+async function restoreEmailCascade(id: string, t: number): Promise<number> {
+  const [relRes, accRes] = await Promise.all([
+    supabase.from('relations').select('id,source_id').eq('target_id', id).not('deleted_at', 'is', null),
+    supabase.from('accounts').select('id').is('deleted_at', null)
+  ])
+  const alive = new Set(((accRes.data ?? []) as { id: string }[]).map((r) => r.id))
+  const ids = ((relRes.data ?? []) as { id: string; source_id: string }[])
+    .filter((r) => alive.has(r.source_id))
+    .map((r) => r.id)
+  if (!ids.length) return 0
+  const upd = await supabase.from('relations').update({ deleted_at: null, updated_at: t }).in('id', ids)
+  if (upd.error) throw new Error(upd.error.message)
+  return ids.length
+}
+
+const TRASH_TABLE: Record<TrashKind, string> = {
+  software: 'software',
+  account: 'accounts',
+  email: 'emails',
+  vault_item: 'vault_items'
+}
+
+/** 返回一并恢复的关系条数 */
+export async function restoreTrashItem(kind: TrashKind, id: string): Promise<number> {
+  const t = now()
+  let relations = 0
+
+  const res = await supabase.from(TRASH_TABLE[kind]).update({ deleted_at: null, updated_at: t }).eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+
+  if (kind === 'account') relations = await restoreAccountCascade(id, t)
+  if (kind === 'email') relations = await restoreEmailCascade(id, t)
+
+  return relations
+}
+
+/** 彻底删除：不可恢复。连带清掉挂在它身上的关系、登录方式与标签关联 */
+export async function purgeTrashItem(kind: TrashKind, id: string): Promise<void> {
+  const fail = (msg: string) => {
+    throw new Error(msg)
+  }
+
+  if (kind === 'account') {
+    const rel = await supabase.from('relations').delete().or(`source_id.eq.${id},target_id.eq.${id}`)
+    if (rel.error) fail(rel.error.message)
+    const lm = await supabase.from('account_login_methods').delete().eq('account_id', id)
+    if (lm.error) fail(lm.error.message)
+  }
+  if (kind === 'email') {
+    const rel = await supabase.from('relations').delete().eq('target_id', id)
+    if (rel.error) fail(rel.error.message)
+  }
+
+  // 保险库条目不是标签目标，跳过这一步
+  if (kind !== 'vault_item') {
+    const tl = await supabase.from('tag_links').delete().eq('target_type', kind).eq('target_id', id)
+    if (tl.error) fail(tl.error.message)
+  }
+
+  const res = await supabase.from(TRASH_TABLE[kind]).delete().eq('id', id)
+  if (res.error) fail(res.error.message)
+}
+
 /* ---------------- 关系：账号 ↔ 邮箱 ---------------- */
 
 export type RelationType = 'login_email' | 'bound_email' | 'notification_email' | 'billing_email' | 'recovery_email'
@@ -394,7 +663,8 @@ export interface AccountEmailLink {
 
 async function emailsByIds(ids: string[]): Promise<Map<string, EmailRow>> {
   if (!ids.length) return new Map()
-  const res = await supabase.from('emails').select('*').in('id', ids)
+  // 过滤软删除：否则已删邮箱会继续被当成"有效关联"渲染出来
+  const res = await supabase.from('emails').select('*').in('id', ids).is('deleted_at', null)
   const rows = unwrap(res) as EmailRow[]
   return new Map(rows.map((r) => [r.id, r]))
 }

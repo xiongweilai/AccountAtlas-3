@@ -12,6 +12,7 @@ const password = ref('')
 const busy = ref(false)
 const error = ref('')
 const sent = ref(false)
+const confirmSent = ref(false)
 
 const title = computed(() => (mode.value === 'in' ? '登录' : '创建账号'))
 
@@ -19,8 +20,15 @@ async function submit() {
   error.value = ''
   busy.value = true
   try {
-    if (mode.value === 'in') await session.signIn(email.value, password.value)
-    else await session.signUp(email.value, password.value)
+    if (mode.value === 'in') {
+      await session.signIn(email.value, password.value)
+    } else {
+      const { needsConfirm } = await session.signUp(email.value, password.value)
+      if (needsConfirm) {
+        confirmSent.value = true
+        return
+      }
+    }
     await router.replace('/')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '操作失败'
@@ -79,6 +87,7 @@ async function magic() {
           </v-btn>
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
           <v-alert v-if="sent" type="success" variant="tonal" density="compact" class="mt-2">请到邮箱点击链接完成登录。</v-alert>
+          <v-alert v-if="confirmSent" type="success" variant="tonal" density="compact" class="mt-2">注册成功，请到邮箱点击确认链接后再登录。</v-alert>
         </v-card-text>
       </v-card>
 

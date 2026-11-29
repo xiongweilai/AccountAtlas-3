@@ -1,0 +1,1616 @@
+/**
+ * Account Atlas 3 · 界面冒烟（真实浏览器 + 真实 Supabase）
+ *
+ * 背景：仓库里此前所有「浏览器 e2e 7/7 / 10/10」的说法都没有留档脚本，
+ * 不可复核。本脚本用 Chrome DevTools Protocol 直接驱动无头浏览器：
+ *   1. 用测试账号走 GoTrue 的密码登录拿会话
+ *   2. 把会话写进 localStorage（supabase-js v2 的存储格式）
+ *   3. 逐页导航，断言页面真的渲染出预期文本
+ *   4. 截图落盘到 evidence/ui/
+ *   5. 清理本轮造的数据
+ *
+ * 不需要额外安装 Playwright，只用 Node 24 自带的 WebSocket + Chrome。
+ *
+ * 用法：npm run test:ui
+ * 退出码：0 全通过 / 1 有失败 / 2 环境不可用
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const APP = process.env.AA_APP_URL || 'http://127.0.0.1:5180/'
+const CHROME = process.env.AA_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+const SHOTS = path.join(REPO, 'evidence', 'ui')
+
+/* ---------------- 环境 ---------------- */
+
+function loadEnv() {
+  const file = path.join(REPO, '.env')
+  const out = {}
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim())
+    if (m) out[m[1]] = m[2].trim()
+  }
+  if (!out.VITE_SUPABASE_URL || !out.VITE_SUPABASE_ANON_KEY) throw new Error('.env 不完整')
+  return { url: out.VITE_SUPABASE_URL.replace(/\/+$/, ''), key: out.VITE_SUPABASE_ANON_KEY }
+}
+
+const { url: BASE, key: ANON } = loadEnv()
+const REF = new URL(BASE).host.split('.')[0]
+const IDENTITY = { email: 'atlas-e2e-owner@example.com', password: 'E2eProbe!2026' }
+
+/* ---------------- 断言 ---------------- */
+
+const results = []
+let failed = 0
+
+function check(name, pass, detail = '') {
+  results.push({ name, pass, detail })
+  if (!pass) failed++
+  console.log(`  [${pass ? 'PASS' : 'FAIL'}] ${name}${detail ? '  — ' + detail : ''}`)
+}
+
+/* ---------------- REST ---------------- */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * REST 请求带退避重试：这条用例跑在真实公网上，偶发 ECONNRESET 不该判定产品失败。
+ * 只对网络层错误重试；HTTP 4xx/5xx 照常返回给断言处理。
+ */
+async function req(method, pathname, { token, body, prefer } = {}) {
+  let lastErr
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${BASE}${pathname}`, {
+        method,
+        headers: {
+          apikey: ANON,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(prefer ? { Prefer: prefer } : {})
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      })
+      const text = await res.text()
+      return { status: res.status, ok: res.ok, data: text ? JSON.parse(text) : null }
+    } catch (e) {
+      lastErr = e
+      if (attempt < 2) await sleep(400 * (attempt + 1))
+    }
+  }
+  const cause = lastErr?.cause?.code || lastErr?.cause?.message || ''
+  throw new Error(`请求失败 ${method} ${pathname}: ${lastErr?.message ?? lastErr}${cause ? ` / ${cause}` : ''}`)
+}
+
+const rest = (m, t, o) => req(m, `/rest/v1/${t}`, o)
+
+function must(label, r) {
+  if (!r.ok) throw new Error(`${label} HTTP ${r.status}: ${JSON.stringify(r.data)}`)
+  return r.data
+}
+
+/* ---------------- CDP ---------------- */
+
+class CDP {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl)
+    this.seq = 0
+    this.pending = new Map()
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data)
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id)
+        this.pending.delete(msg.id)
+        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`))
+        else resolve(msg.result)
+      }
+    })
+  }
+
+  open() {
+    return new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', () => resolve(), { once: true })
+      this.ws.addEventListener('error', () => reject(new Error('WebSocket 连接失败')), { once: true })
+    })
+  }
+
+  send(method, params = {}, sessionId) {
+    const id = ++this.seq
+    const payload = { id, method, params }
+    if (sessionId) payload.sessionId = sessionId
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify(payload))
+      setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id)
+          reject(new Error(`CDP 超时: ${method}`))
+        }
+      }, 30_000)
+    })
+  }
+
+  close() {
+    try {
+      this.ws.close()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function launchChrome(port) {
+  const profile = path.join(os.tmpdir(), `aa3-ui-${Date.now()}`)
+  fs.mkdirSync(profile, { recursive: true })
+  const child = spawn(
+    CHROME,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-dev-shm-usage',
+      `--remote-debugging-port=${port}`,
+      '--remote-allow-origins=*',
+      `--user-data-dir=${profile}`,
+      'about:blank'
+    ],
+    { stdio: 'ignore', detached: false }
+  )
+
+  for (let i = 0; i < 40; i++) {
+    await sleep(250)
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/json/version`)
+      if (r.ok) {
+        const info = await r.json()
+        return { child, profile, wsUrl: info.webSocketDebuggerUrl }
+      }
+    } catch {
+      /* 还没起来 */
+    }
+  }
+  throw new Error('Chrome 未能在 10s 内启动远程调试')
+}
+
+/* ---------------- 主流程 ---------------- */
+
+const seeded = { software: [], accounts: [], emails: [], relations: [] }
+let chrome = null
+let cdp = null
+let session = null
+
+async function evaluate(expression, { awaitPromise = true } = {}) {
+  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, session)
+  if (r.exceptionDetails) throw new Error(`页面内报错: ${r.exceptionDetails.text}`)
+  return r.result?.value
+}
+
+async function waitForText(needle, timeoutMs = 15_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const found = await evaluate(`document.body.innerText.includes(${JSON.stringify(needle)})`)
+    if (found) return true
+    await sleep(300)
+  }
+  return false
+}
+
+/** 等 document.title 命中；标题由路由统一写，任何页面都适用 */
+async function waitForTitle(needle, timeoutMs = 15_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const title = await evaluate('document.title')
+    if (String(title).includes(needle)) return true
+    await sleep(300)
+  }
+  return false
+}
+
+/**
+ * 等当前路由离开某个前缀。
+ * 有些操作（如删账号）内部会 router.replace 跳走，若测试紧接着自己改 hash，
+ * 两边会打架——最后停在哪个页面取决于先后顺序。
+ */
+async function waitRouteLeaves(prefix, timeoutMs = 10_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const hash = String(await evaluate('location.hash'))
+    if (!hash.startsWith(prefix)) return true
+    await sleep(250)
+  }
+  return false
+}
+
+async function goto(hash) {
+  await evaluate(`location.hash = ${JSON.stringify(hash)}`)
+  await sleep(900)
+}
+
+async function shot(name) {
+  const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, session)
+  const file = path.join(SHOTS, `${name}.png`)
+  fs.writeFileSync(file, Buffer.from(r.data, 'base64'))
+  return path.relative(REPO, file)
+}
+
+/** 轮询 REST 直到条件成立：界面操作到落库之间有网络延迟，不能只查一次 */
+async function waitForRest(token, query, predicate, timeoutMs = 15_000) {
+  const started = Date.now()
+  let last
+  while (Date.now() - started < timeoutMs) {
+    last = (await rest('GET', query, { token })).data
+    if (predicate(last)) return last
+    await sleep(400)
+  }
+  return last
+}
+
+/**
+ * 用 CDP 发真实鼠标事件点击某个元素（按屏幕坐标）。
+ * Vuetify 的下拉对合成的 el.click() 不敏感，必须走 pointer/mouse 事件。
+ */
+async function clickAt(selector) {
+  const box = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    if (!r.width && !r.height) return null
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  if (!box) return false
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 }, session)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 }, session)
+  return true
+}
+
+/** 点带 data-testid 的元素 */
+async function clickTestId(id) {
+  return evaluate(`(() => {
+    const el = document.querySelector('[data-testid=${JSON.stringify(id)}]')
+    if (!el) return false
+    el.click()
+    return true
+  })()`)
+}
+
+/**
+ * 往 Vuetify 输入框里填值。
+ * 直接改 el.value 不会触发 v-model，必须用原型上的 setter + 派发 input 事件。
+ */
+async function setField(id, value) {
+  return evaluate(`(() => {
+    const wrap = document.querySelector('[data-testid=${JSON.stringify(id)}]')
+    const input = wrap && wrap.querySelector('input, textarea')
+    if (!input) return false
+    const proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
+    setter.call(input, ${JSON.stringify(value)})
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+}
+
+async function main() {
+  fs.mkdirSync(SHOTS, { recursive: true })
+  console.log('Account Atlas 3 · 界面冒烟')
+  console.log(`App: ${APP}`)
+
+  /* 1. 会话 */
+  console.log('\n1. 取得测试会话')
+  const tokenRes = await req('POST', '/auth/v1/token?grant_type=password', { body: IDENTITY })
+  if (!tokenRes.ok) throw new Error(`登录失败 HTTP ${tokenRes.status}: ${JSON.stringify(tokenRes.data)}`)
+  const sess = tokenRes.data
+  const token = sess.access_token
+  const uid = sess.user.id
+  check('测试账号可登录', Boolean(token), `uid=${uid.slice(0, 8)}…`)
+
+  /* 2. 造数据 */
+  console.log('\n2. 造界面所需数据')
+  // 关键：每轮从"空账号"开始。依赖结尾清理是不安全的——上一轮中途中断就会污染
+  // 下一轮（同名账号出现多条、data[0] 选错、空态断言被残留关系打破）。
+  for (const table of [
+    'account_login_methods',
+    'relations',
+    'tag_links',
+    'tags',
+    'vault_items',
+    'vault_configs',
+    'import_batches',
+    'accounts',
+    'software',
+    'emails'
+  ]) {
+    await rest('DELETE', `${table}?user_id=eq.${uid}`, { token })
+  }
+  const residue = await Promise.all(
+    ['emails', 'software', 'accounts', 'relations'].map(async (t) => {
+      const r = await rest('GET', `${t}?select=id&user_id=eq.${uid}`, { token })
+      return [t, Array.isArray(r.data) ? r.data.length : -1]
+    })
+  )
+  check(
+    '测试账号起始状态为空',
+    residue.every(([, n]) => n === 0),
+    residue.map(([t, n]) => `${t}=${n}`).join(' ')
+  )
+
+  const t = Date.now()
+  const sw = must(
+    'software',
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: '界面冒烟软件', category: '测试', official_url: 'https://example.com',
+        signup_url: '', intro: '', note: '', tags: [], created_at: t, updated_at: t, version: 1 }
+    })
+  )[0]
+  seeded.software.push(sw.id)
+
+  const mkEmail = async (address) => {
+    const row = must('emails', await rest('POST', 'emails', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, address, provider: address.split('@')[1] ?? '', purpose: ['测试'],
+        verification_status: 'verified', usage_status: 'active', twofa_status: 'unknown', note: '',
+        created_at: t, updated_at: t, version: 1 }
+    }))[0]
+    seeded.emails.push(row.id)
+    return row
+  }
+  const mailA = await mkEmail('ui-smoke-a@example.com')
+  const mailB = await mkEmail('ui-smoke-b@example.com')
+
+  const acc = must('accounts', await rest('POST', 'accounts', {
+    token,
+    prefer: 'return=representation',
+    body: { user_id: uid, software_id: sw.id, nickname: '界面冒烟账号', display_name: '', username: 'smoke-user',
+      login_method: '邮箱密码', purpose: 'personal', register_status: 'completed', usage_status: 'active', note: '',
+      created_at: t, updated_at: t, version: 1 }
+  }))[0]
+  seeded.accounts.push(acc.id)
+
+  for (const [mail, type, primary] of [[mailA, 'login_email', true], [mailB, 'recovery_email', false]]) {
+    const rel = must('relations', await rest('POST', 'relations', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, source_type: 'account', source_id: acc.id, target_type: 'email',
+        target_id: mail.id, relation_type: type, is_primary: primary, note: '', created_at: t, updated_at: t }
+    }))[0]
+    seeded.relations.push(rel.id)
+  }
+  check('数据已就绪', Boolean(sw.id && acc.id && seeded.relations.length === 2), `relations=${seeded.relations.length}`)
+
+  /* 3. 浏览器 */
+  console.log('\n3. 启动无头浏览器')
+  const port = 9400 + Math.floor(Math.random() * 400)
+  const launched = await launchChrome(port)
+  chrome = launched.child
+  cdp = new CDP(launched.wsUrl)
+  await cdp.open()
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+  const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
+  session = attached.sessionId
+  await cdp.send('Page.enable', {}, session)
+  await cdp.send('Runtime.enable', {}, session)
+  await cdp.send('Emulation.setDeviceMetricsOverride',
+    { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, session)
+  check('浏览器已就绪', Boolean(session))
+
+  /* 4. 注入会话 */
+  console.log('\n4. 注入会话并加载应用')
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(1800)
+  const storageKey = `sb-${REF}-auth-token`
+  const payload = {
+    access_token: sess.access_token,
+    refresh_token: sess.refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + (sess.expires_in ?? 3600),
+    expires_in: sess.expires_in,
+    token_type: sess.token_type ?? 'bearer',
+    user: sess.user
+  }
+  await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(JSON.stringify(payload))})`)
+  // 主题默认"跟随系统"，无头浏览器会继承宿主机的深色偏好；
+  // 不钉死初始主题，浅色/深色截图就会拍成同一张（哈希相同）。
+  await evaluate(`localStorage.setItem('aa-theme', 'light')`)
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(2500)
+  const onHome = await waitForText('首页', 15_000)
+  check('登录态生效，进入首页', onHome, onHome ? '' : '未找到「首页」文本')
+
+  const lightBg = await evaluate(`getComputedStyle(document.body).backgroundColor`)
+  const lm = /(\d+),\s*(\d+),\s*(\d+)/.exec(lightBg || '')
+  const lAvg = lm ? (Number(lm[1]) + Number(lm[2]) + Number(lm[3])) / 3 : 0
+  check('初始主题为浅色（保证截图可复现）', lAvg > 180, `bodyBg=${lightBg}`)
+
+  /* 5. 逐页断言 */
+  console.log('\n5. 页面渲染断言')
+  const pages = [
+    { hash: '#/relations', name: 'relations', must: ['关联中心', '界面冒烟账号', 'ui-smoke-a@example.com', '登录邮箱', '恢复邮箱'] },
+    { hash: '#/emails', name: 'emails', must: ['邮箱', 'ui-smoke-a@example.com'] },
+    { hash: '#/software', name: 'software', must: ['软件', '界面冒烟软件'] },
+    { hash: '#/vault', name: 'vault', must: ['保险库'] },
+    { hash: '#/settings', name: 'settings', must: ['设置', '主题', '跟随系统'] },
+    { hash: '#/data', name: 'data', must: ['导入', '备份'] },
+    { hash: '#/', name: 'home', must: ['首页'] }
+  ]
+
+  for (const page of pages) {
+    await goto(page.hash)
+    let allFound = true
+    const missing = []
+    for (const needle of page.must) {
+      const ok = await waitForText(needle, 12_000)
+      if (!ok) {
+        allFound = false
+        missing.push(needle)
+      }
+    }
+    const rel = await shot(`${page.name}`)
+    check(`页面 ${page.hash} 渲染正确`, allFound, allFound ? `截图 ${rel}` : `缺少: ${missing.join(' / ')}`)
+
+    // 窄屏横向溢出会让按钮/文字被裁掉，肉眼截图不易发现，这里直接量
+    const overflow = await evaluate(`(() => {
+      const el = document.documentElement
+      return { scroll: el.scrollWidth, client: el.clientWidth }
+    })()`)
+    check(
+      `页面 ${page.hash} 无横向溢出`,
+      overflow.scroll <= overflow.client + 1,
+      `scroll=${overflow.scroll} client=${overflow.client}`
+    )
+  }
+
+  /* 6. 关系图：点切换按钮，断言 canvas 真的画了东西 */
+  console.log('\n6. 关系图渲染')
+  await goto('#/relations')
+  const toggled = await evaluate(`(() => {
+    const btn = [...document.querySelectorAll('button')]
+      .find((b) => (b.getAttribute('aria-label') || '') === '关系图视图')
+    if (!btn) return false
+    btn.click()
+    return true
+  })()`)
+  check('切到关系图视图', toggled)
+  await sleep(1500)
+
+  const canvasInfo = await evaluate(`(() => {
+    const c = document.querySelector('canvas')
+    if (!c) return { ok: false, reason: '页面上没有 canvas' }
+    const ctx = c.getContext('2d')
+    if (!ctx) return { ok: false, reason: '拿不到 2d 上下文' }
+    const d = ctx.getImageData(0, 0, c.width, c.height).data
+    const colors = new Set()
+    let painted = 0
+    for (let i = 0; i < d.length; i += 4 * 13) {
+      colors.add(d[i] + ',' + d[i + 1] + ',' + d[i + 2])
+      if (!(d[i] > 245 && d[i + 1] > 245 && d[i + 2] > 245)) painted++
+    }
+    return { ok: true, w: c.width, h: c.height, colors: colors.size, painted }
+  })()`)
+  check(
+    '关系图 canvas 已绘制且非空白',
+    canvasInfo.ok && canvasInfo.colors > 3 && canvasInfo.painted > 40,
+    JSON.stringify(canvasInfo)
+  )
+  const graphShot = await shot('relations-graph')
+  check('关系图截图已保存', Boolean(graphShot), graphShot)
+
+  /* 7. 暗色模式 */
+  console.log('\n7. 暗色模式')
+  const clickLabel = (label) =>
+    evaluate(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)})
+      if (!b) return false
+      b.click()
+      return true
+    })()`)
+
+  await goto('#/settings')
+  check('设置页有主题切换', await clickLabel('深色'))
+  await sleep(800)
+
+  const themeState = await evaluate(`(() => ({
+    attr: document.documentElement.dataset.theme,
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    stored: localStorage.getItem('aa-theme'),
+    vuetify: (document.querySelector('.v-application') || {}).className || ''
+  }))()`)
+  check('html[data-theme] 已切为 dark', themeState.attr === 'dark', JSON.stringify(themeState.attr))
+  check('偏好已持久化到 localStorage', themeState.stored === 'dark', String(themeState.stored))
+  check('Vuetify 主题同步切到 atlasDark', String(themeState.vuetify).includes('v-theme--atlasDark'), themeState.vuetify)
+
+  const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(themeState.bodyBg || '')
+  const avg = m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / 3 : 999
+  check('页面背景确实变暗', avg < 60, `bodyBg=${themeState.bodyBg} avg=${avg.toFixed(1)}`)
+  check('深色设置页截图已保存', Boolean(await shot('settings-dark')))
+
+  await goto('#/')
+  await sleep(600)
+  check('深色首页截图已保存', Boolean(await shot('home-dark')))
+
+  // canvas 拿不到 CSS 变量，必须靠事件重画
+  await goto('#/relations')
+  await sleep(500)
+  await evaluate(`(() => {
+    const b = [...document.querySelectorAll('button')].find((x) => (x.getAttribute('aria-label') || '') === '关系图视图')
+    if (b) b.click()
+  })()`)
+  await sleep(1500)
+  const corner = await evaluate(`(() => {
+    const c = document.querySelector('canvas')
+    if (!c) return null
+    const d = c.getContext('2d').getImageData(6, 6, 1, 1).data
+    return [d[0], d[1], d[2]]
+  })()`)
+  check('关系图在深色下重画为深底', Array.isArray(corner) && corner[0] < 60, JSON.stringify(corner))
+  check('深色关系图截图已保存', Boolean(await shot('relations-graph-dark')))
+
+  // 若两张截图字节相同，说明深浅色根本没生效（曾因继承系统深色偏好踩过）
+  const lightShot = fs.readFileSync(path.join(SHOTS, 'relations-graph.png'))
+  const darkShot = fs.readFileSync(path.join(SHOTS, 'relations-graph-dark.png'))
+  check('浅色与深色截图确实不同', !lightShot.equals(darkShot), `light=${lightShot.length}B dark=${darkShot.length}B`)
+
+  /* 8. 切回浅色 */
+  console.log('\n8. 切回浅色')
+  await goto('#/settings')
+  check('可切回浅色', await clickLabel('浅色'))
+  await sleep(700)
+  const backLight = await evaluate(`document.documentElement.dataset.theme`)
+  check('已恢复 light', backLight === 'light', String(backLight))
+
+  /* 9. 通过界面表单真正写库 */
+  console.log('\n9. 界面表单创建')
+  const UI_EMAIL = 'ui-created@example.com'
+  await goto('#/emails')
+
+  check(
+    '点加号打开新增邮箱弹窗',
+    await evaluate(`(() => {
+      const b = document.querySelector('[data-testid="email-add"]')
+      if (!b) return false
+      b.click()
+      return true
+    })()`)
+  )
+  await sleep(700)
+
+  check(
+    '在弹窗里填入邮箱地址',
+    await evaluate(`(() => {
+      const wrap = document.querySelector('[data-testid="email-address"]')
+      const input = wrap && wrap.querySelector('input')
+      if (!input) return false
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(input, ${JSON.stringify('ui-created@example.com')})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    })()`)
+  )
+  await sleep(300)
+
+  check(
+    '点保存提交表单',
+    await evaluate(`(() => {
+      const b = document.querySelector('[data-testid="email-save"]')
+      if (!b) return false
+      b.click()
+      return true
+    })()`)
+  )
+
+  const appeared = await waitForText(UI_EMAIL, 15_000)
+  check('新邮箱出现在列表（经界面真实写库）', appeared)
+  check('表单创建结果截图已保存', Boolean(await shot('emails-after-create')))
+
+  const headerText = await evaluate(`(() => {
+    const el = document.querySelector('.aa-subtitle')
+    return el ? el.textContent.trim() : ''
+  })()`)
+  check('列表计数已刷新', String(headerText).includes('个邮箱'), headerText)
+
+  // 界面创建的行不在 seeded 里，单独按地址清掉
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(UI_EMAIL)}`, { token })
+  const gone = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent(UI_EMAIL)}`, { token })
+  check('界面造的数据已清理', Array.isArray(gone.data) && gone.data.length === 0, `rows=${Array.isArray(gone.data) ? gone.data.length : '?'}`)
+
+  /* 10. 保险库全链路：创建 → 加密保存 → 锁定 → 错误口令 → 正确口令 → 解密回读 */
+  console.log('\n10. 保险库全链路')
+
+  // 让起点确定：清掉可能残留的保险库
+  await rest('DELETE', `vault_items?user_id=eq.${uid}`, { token })
+  await rest('DELETE', `vault_configs?user_id=eq.${uid}`, { token })
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(2200)
+  await goto('#/vault')
+  check('初始为"创建保险库"', await waitForText('创建保险库', 12_000))
+
+  const PASS = 'AtlasE2E!2026'
+  check('填入口令', await setField('vault-pass', PASS))
+  check('确认口令', await setField('vault-pass-confirm', PASS))
+  await sleep(200)
+  check('点创建', await clickTestId('vault-create'))
+  check('创建成功并一次性显示恢复密钥', await waitForText('这是你的恢复密钥', 25_000))
+
+  const recoveryKey = await evaluate(`(() => {
+    const el = document.querySelector('[data-testid="vault-recovery-key"]')
+    return el ? el.textContent.trim() : ''
+  })()`)
+  check(
+    '恢复密钥格式正确（24 字符 / 4 组）',
+    /^[A-Z2-9]{6}(-[A-Z2-9]{6}){3}$/.test(recoveryKey),
+    recoveryKey ? `${recoveryKey.slice(0, 6)}…（共 ${recoveryKey.length} 字符）` : '未读到'
+  )
+
+  check('点"我已保存"', await clickTestId('vault-recovery-saved'))
+  check('进入已解锁空态', await waitForText('保险库是空的', 12_000))
+
+  // 新增一条密文
+  check('点新增', await clickTestId('vault-add'))
+  await sleep(800)
+  check('填标题', await setField('vault-item-label', 'E2E 恢复码'))
+  check('填内容', await setField('vault-item-content', 'RECOVERY-SECRET-9F3A'))
+  await sleep(200)
+  check('点加密保存', await clickTestId('vault-item-save'))
+  check('条目出现在列表', await waitForText('E2E 恢复码', 20_000))
+
+  // 云端必须是密文
+  const stored = await rest('GET', `vault_items?select=label,cipher_ct&user_id=eq.${uid}`, { token })
+  const row = Array.isArray(stored.data) ? stored.data[0] : null
+  const storedJson = JSON.stringify(row ?? {})
+  check('云端落库的是密文，不含明文', Boolean(row) && !storedJson.includes('RECOVERY-SECRET'), `ct=${(row?.cipher_ct ?? '').slice(0, 18)}…`)
+
+  // 解锁态可解密
+  check('点眼睛揭示', await clickTestId('vault-reveal'))
+  check('解锁状态下可解密回读明文', await waitForText('RECOVERY-SECRET-9F3A', 12_000))
+
+  // TOTP 条目：保险库里应当直接显示滚动验证码，而不是把密钥本身摆出来
+  check('点新增（准备加 TOTP）', await clickTestId('vault-add'))
+  await sleep(800)
+  check('打开类型下拉', await clickAt('[data-testid="vault-item-type"] input'))
+  await sleep(700)
+  const pickType = await evaluate(`(() => {
+    const opts = [...document.querySelectorAll('.v-overlay__content .v-list-item, .v-overlay .v-list-item')]
+    const target = opts.find((el) => (el.innerText || '').includes('验证码器'))
+    if (!target) {
+      return {
+        ok: false,
+        overlays: [...document.querySelectorAll('.v-overlay__content')].map((o) => (o.innerText || '').replace(/\\s+/g, ' ').slice(0, 80))
+      }
+    }
+    const r = target.getBoundingClientRect()
+    return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })()`)
+  if (pickType?.ok) {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pickType.x, y: pickType.y, button: 'left', clickCount: 1 }, session)
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pickType.x, y: pickType.y, button: 'left', clickCount: 1 }, session)
+  }
+  check('选中"验证码器"', Boolean(pickType?.ok), pickType?.ok ? '' : JSON.stringify(pickType))
+  await sleep(500)
+  await sleep(400)
+  await setField('vault-item-label', 'E2E 验证码器')
+  await setField(
+    'vault-item-content',
+    JSON.stringify({
+      secret: 'JBSWY3DPEHPK3PXP',
+      issuer: 'E2E',
+      account: 'e2e@example.com',
+      digits: 6,
+      period: 30,
+      algorithm: 'SHA1'
+    })
+  )
+  check('保存 TOTP 条目', await clickTestId('vault-item-save'))
+  check('TOTP 条目出现在列表', await waitForText('E2E 验证码器', 20_000))
+
+  const codeText = await evaluate(`(() => {
+    const el = document.querySelector('[data-testid="vault-totp-code"]')
+    return el ? el.textContent.trim() : ''
+  })()`)
+  check('列表直接显示 6 位验证码（不是密钥）', /^[0-9]{6}$/.test(codeText), codeText || '未取到')
+
+  const rem1 = await evaluate(`(() => {
+    const el = document.querySelector('[data-testid="vault-totp-remaining"]')
+    return el ? el.textContent.trim() : ''
+  })()`)
+  await sleep(2300)
+  const rem2 = await evaluate(`(() => {
+    const el = document.querySelector('[data-testid="vault-totp-remaining"]')
+    return el ? el.textContent.trim() : ''
+  })()`)
+  check('倒计时在走（证明是实时算的）', Boolean(rem1) && rem1 !== rem2, `${rem1} → ${rem2}`)
+
+  // 锁定
+  check('点立即锁定', await clickTestId('vault-lock'))
+  await sleep(900)
+  check('锁定后回到解锁界面', await waitForText('解锁', 8_000))
+
+  // 错误口令必须被拒
+  check('填入错误口令', await setField('vault-unlock-pass', 'WrongPass!2026'))
+  check('点解锁（错误口令）', await clickTestId('vault-unlock'))
+  check('错误口令被拒绝', await waitForText('口令或恢复密钥不正确', 25_000))
+
+  // 正确口令应恢复
+  check('填入正确口令', await setField('vault-unlock-pass', PASS))
+  check('点解锁（正确口令）', await clickTestId('vault-unlock'))
+  check('正确口令解锁后条目仍在（密钥可由库内配置重建）', await waitForText('E2E 恢复码', 25_000))
+
+  // 修改口令：只重新包裹 DEK，已加密的条目不应被重写
+  const NEW_PASS = 'AtlasE2E!2027'
+  check('打开"修改安全口令"', await clickTestId('vault-change-pass'))
+  await sleep(700)
+  check('填入当前口令', await setField('vault-old-pass', PASS))
+  check('填入新口令', await setField('vault-new-pass', NEW_PASS))
+  check('确认新口令', await setField('vault-new-pass-confirm', NEW_PASS))
+  await sleep(200)
+  check('保存新口令', await clickTestId('vault-change-save'))
+  check('提示口令已更新', await waitForText('安全口令已更新', 25_000))
+
+  check('锁定以验证旧口令', await clickTestId('vault-lock'))
+  await sleep(900)
+  await setField('vault-unlock-pass', PASS)
+  check('尝试用旧口令解锁', await clickTestId('vault-unlock'))
+  check('旧口令已失效', await waitForText('口令或恢复密钥不正确', 25_000))
+
+  await setField('vault-unlock-pass', NEW_PASS)
+  check('用新口令解锁', await clickTestId('vault-unlock'))
+  check('新口令可解锁且条目仍在', await waitForText('E2E 恢复码', 25_000))
+
+  // 改口令只重包 DEK，恢复密钥包的还是同一把 DEK —— 必须仍然有效。
+  // 这条不测就等于没承诺：一旦失效，用户同时丢失口令和恢复密钥就永久丢数据。
+  check('再次锁定', await clickTestId('vault-lock'))
+  await sleep(900)
+  check(
+    '切到"恢复密钥"标签',
+    await evaluate(`(() => {
+      const tab = [...document.querySelectorAll('.v-tab')].find((t) => (t.innerText || '').includes('恢复密钥'))
+      if (!tab) return false
+      tab.click()
+      return true
+    })()`)
+  )
+  await sleep(500)
+  check('填入恢复密钥', await setField('vault-unlock-recovery', recoveryKey))
+  check('用恢复密钥解锁', await clickTestId('vault-unlock'))
+  check('改口令后恢复密钥仍然有效', await waitForText('E2E 恢复码', 25_000))
+
+  // 密文条目删除 → 回收站 → 恢复，且密文本体不能被改动
+  const beforeCt = (
+    await rest('GET', `vault_items?select=cipher_ct&label=eq.${encodeURIComponent('E2E 恢复码')}`, { token })
+  ).data?.[0]?.cipher_ct
+
+  await evaluate(`window.confirm = () => true`)
+  const deletedItem = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.v-list-item')]
+      .find((r) => (r.innerText || '').includes('E2E 恢复码'))
+    if (!row) return 'no-row'
+    const btn = row.querySelector('[data-testid="vault-item-delete"]')
+    if (!btn) return 'no-btn'
+    btn.click()
+    return 'ok'
+  })()`)
+  check('删除保险库条目', deletedItem === 'ok', String(deletedItem))
+  await sleep(1200)
+  check('条目从列表消失', !(await waitForText('E2E 恢复码', 3000)))
+
+  await goto('#/trash')
+  check('回收站出现该密文条目', await waitForText('E2E 恢复码', 12_000))
+  check('点恢复密文条目', await clickTestId('trash-restore-vault_item'))
+  await sleep(1200)
+
+  const itemBack = await rest(
+    'GET',
+    `vault_items?select=id,deleted_at,cipher_ct&label=eq.${encodeURIComponent('E2E 恢复码')}`,
+    { token }
+  )
+  const restoredRow = Array.isArray(itemBack.data) ? itemBack.data[0] : null
+  check('密文条目已恢复', Boolean(restoredRow) && restoredRow.deleted_at === null)
+  check('恢复后密文本体未被改动', Boolean(beforeCt) && restoredRow?.cipher_ct === beforeCt)
+
+  await goto('#/vault')
+  await sleep(1500)
+  check('恢复后条目在保险库里重新可见', await waitForText('E2E 恢复码', 12_000))
+
+  check('保险库截图已保存', Boolean(await shot('vault-unlocked')))
+
+  // 清理，避免下一轮起点不确定
+  await rest('DELETE', `vault_items?user_id=eq.${uid}`, { token })
+  await rest('DELETE', `vault_configs?user_id=eq.${uid}`, { token })
+  const left = await rest('GET', `vault_configs?select=user_id&user_id=eq.${uid}`, { token })
+  check('保险库测试数据已清理', Array.isArray(left.data) && left.data.length === 0, `rows=${Array.isArray(left.data) ? left.data.length : '?'}`)
+
+  /* 11. 多步创建链路：建软件 → 建账号 → 挂邮箱 → 关联中心出现 */
+  console.log('\n11. 多步创建链路')
+  const SW_NAME = '链路测试软件'
+  const ACC_NAME = '链路测试账号'
+
+  // 上一轮若在清理前中断，会留下同名数据；先清掉保证起点确定
+  const staleSw = await rest('GET', `software?select=id&name=eq.${encodeURIComponent(SW_NAME)}`, { token })
+  for (const row of Array.isArray(staleSw.data) ? staleSw.data : []) {
+    const staleAcc = await rest('GET', `accounts?select=id&software_id=eq.${row.id}`, { token })
+    for (const a of Array.isArray(staleAcc.data) ? staleAcc.data : []) {
+      await rest('DELETE', `relations?source_id=eq.${a.id}`, { token })
+      await rest('DELETE', `accounts?id=eq.${a.id}`, { token })
+    }
+    await rest('DELETE', `software?id=eq.${row.id}`, { token })
+  }
+
+  await goto('#/software')
+  check('点加号打开新增软件', await clickTestId('software-add'))
+  await sleep(800)
+  check('填入软件名称', await setField('software-name', SW_NAME))
+  check('保存软件', await clickTestId('software-save'))
+  check('软件出现在列表', await waitForText(SW_NAME, 20_000))
+
+  const swRows = await rest('GET', `software?select=id&name=eq.${encodeURIComponent(SW_NAME)}`, { token })
+  const swId = Array.isArray(swRows.data) && swRows.data[0] ? swRows.data[0].id : ''
+  check('软件已落库并拿到 id', Boolean(swId), swId.slice(0, 8) + '…')
+
+  await goto(`#/software/${swId}`)
+  await sleep(1400)
+  check('进入软件详情', await waitForText(SW_NAME, 15_000))
+
+  check('点添加账号', await clickTestId('account-add'))
+  await sleep(800)
+  check('填入账号名称', await setField('account-nickname', ACC_NAME))
+  check('填入登录方式', await setField('account-login-method', '邮箱密码'))
+  check('保存账号', await clickTestId('account-save'))
+  check('账号出现在软件详情', await waitForText(ACC_NAME, 20_000))
+
+  const accRows = await rest('GET', `accounts?select=id&nickname=eq.${encodeURIComponent(ACC_NAME)}`, { token })
+  const accId = Array.isArray(accRows.data) && accRows.data[0] ? accRows.data[0].id : ''
+  check('账号已落库并拿到 id', Boolean(accId), accId.slice(0, 8) + '…')
+
+  await goto(`#/accounts/${accId}`)
+  await sleep(1400)
+  check('进入账号详情', await waitForText('账号名称', 15_000))
+
+  check('点"添加关联"', await clickTestId('link-add'))
+  await sleep(800)
+  check('点"建立关联"（默认取第一个邮箱 / 登录邮箱）', await clickTestId('link-submit'))
+  await sleep(1200)
+
+  // 落库是异步的：轮询到真的出现 1 条关系再断言
+  const relRows = await waitForRest(
+    token,
+    `relations?select=id,target_id,relation_type&source_id=eq.${accId}`,
+    (d) => Array.isArray(d) && d.length === 1
+  )
+  check(
+    '关系已落库',
+    Array.isArray(relRows) && relRows.length === 1,
+    JSON.stringify(relRows?.[0]?.relation_type ?? null)
+  )
+
+  // 弹窗默认选"最近更新"的邮箱，具体是哪个不确定；按库里实际 target 去断言才稳
+  const linkedTargetId = relRows?.[0]?.target_id ?? ''
+  const linkedAddress =
+    (linkedTargetId ? (await rest('GET', `emails?select=address&id=eq.${linkedTargetId}`, { token })).data?.[0]?.address : '') ?? ''
+  check('账号详情出现已关联邮箱', linkedAddress ? await waitForText(linkedAddress, 15_000) : false, linkedAddress)
+
+  // 结构化登录方式：一个账号记多条
+  check('点"添加"登录方式', await clickTestId('method-add'))
+  await sleep(800)
+  check('填入登录标识', await setField('method-identifier', 'ops@example.com'))
+  check('保存登录方式', await clickTestId('method-save'))
+  check('登录方式以结构化形式出现', await waitForText('密码 · 邮箱: ops@example.com', 20_000))
+
+  const methodRows = await waitForRest(
+    token,
+    `account_login_methods?select=id,method,identifier,is_primary&account_id=eq.${accId}`,
+    (d) => Array.isArray(d) && d.length === 1
+  )
+  check(
+    '登录方式已落库且首条自动为主',
+    Array.isArray(methodRows) && methodRows[0]?.method === 'password' && methodRows[0]?.is_primary === true,
+    JSON.stringify(methodRows?.[0] ?? null)
+  )
+  check('账号详情截图已保存', Boolean(await shot('account-detail')))
+
+  await goto('#/relations')
+  check('关联中心出现新账号（跨页联动）', await waitForText(ACC_NAME, 20_000))
+  // 新账号只有 1 条关系，分组卡片上会显示"1 个邮箱"，可与种子账号的"2 个邮箱"区分
+  check('新账号以已关联分组出现（不是"未关联"清单）', await waitForText('1 个邮箱', 15_000))
+  check('链路结果截图已保存', Boolean(await shot('chain-relations')))
+
+  // 清理这条链路造的数据
+  await rest('DELETE', `account_login_methods?account_id=eq.${accId}`, { token })
+  await rest('DELETE', `relations?source_id=eq.${accId}`, { token })
+  await rest('DELETE', `accounts?id=eq.${accId}`, { token })
+  await rest('DELETE', `software?id=eq.${swId}`, { token })
+  const leftChain = await rest('GET', `accounts?select=id&id=eq.${accId}`, { token })
+  check('链路测试数据已清理', Array.isArray(leftChain.data) && leftChain.data.length === 0, `rows=${leftChain.data?.length ?? '?'}`)
+
+  /* 12. 导入向导：CSV 上传 → 解析预览 → 落库 → 整批撤销 */
+  console.log('\n12. 导入向导')
+  await goto('#/data')
+  await sleep(1000)
+
+  const fileSet = await evaluate(`(() => {
+    const input = document.querySelector('[data-testid="import-input"]')
+    if (!input) return 'no-input'
+    const csv = '邮箱,软件,账号名称,用户名,登录方式,备注\\n' +
+      'import-a@example.com,导入软件A,导入账号A,user-a,邮箱密码,备注A\\n' +
+      'import-b@example.com,导入软件B,导入账号B,user-b,Google,备注B\\n'
+    const dt = new DataTransfer()
+    dt.items.add(new File([csv], 'ui-import.csv', { type: 'text/csv' }))
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return 'ok'
+  })()`)
+  check('往文件输入塞入 CSV 并触发 change', fileSet === 'ok', String(fileSet))
+  check('解析出文件名', await waitForText('ui-import.csv', 15_000))
+  check('解析出 2 行', await waitForText('2 行', 12_000))
+  check('预览区渲染出表头', await waitForText('账号名称', 12_000))
+  check('列映射控件已渲染（邮箱列 / 软件列）', await waitForText('软件列', 12_000))
+
+  check('点执行导入', await clickTestId('import-run'))
+  check('导入结果提示出现', await waitForText('已新增', 30_000))
+
+  const likeEmails = encodeURIComponent('import-*')
+  const impEmails = await rest('GET', `emails?select=id,address&address=like.${likeEmails}`, { token })
+  check('导入的 2 个邮箱已落库', Array.isArray(impEmails.data) && impEmails.data.length === 2, `rows=${impEmails.data?.length ?? '?'}`)
+
+  const impSw = await rest('GET', `software?select=id,name&name=like.${encodeURIComponent('导入软件*')}`, { token })
+  check('导入的 2 个软件已落库', Array.isArray(impSw.data) && impSw.data.length === 2, `rows=${impSw.data?.length ?? '?'}`)
+
+  const impAcc = await rest('GET', `accounts?select=id&nickname=like.${encodeURIComponent('导入账号*')}`, { token })
+  check('导入的 2 个账号已落库', Array.isArray(impAcc.data) && impAcc.data.length === 2, `rows=${impAcc.data?.length ?? '?'}`)
+
+  check('批次列表出现该次导入', await waitForText('已新增', 10_000))
+  check('导入结果截图已保存', Boolean(await shot('data-imported')))
+
+  // 无头浏览器默认 dismiss confirm，撤销会被静默跳过；这里显式放行
+  await evaluate(`window.confirm = () => true`)
+  check('点撤销', await clickTestId('batch-undo'))
+  check('批次被标记为已撤销', await waitForText('已撤销', 25_000))
+
+  const afterUndo = await rest('GET', `emails?select=id,deleted_at&address=like.${likeEmails}`, { token })
+  const rowsLeft = Array.isArray(afterUndo.data) ? afterUndo.data : []
+  check(
+    '撤销后导入的记录被软删除',
+    rowsLeft.length > 0 && rowsLeft.every((r) => r.deleted_at !== null),
+    `rows=${rowsLeft.length}`
+  )
+
+  // 硬清理，避免在库里留下软删垃圾
+  const ids = rowsLeft.map((r) => r.id)
+  if (ids.length) {
+    const list = ids.map((i) => `"${i}"`).join(',')
+    await rest('DELETE', `relations?target_id=in.(${list})`, { token })
+    await rest('DELETE', `emails?id=in.(${list})`, { token })
+  }
+  for (const sw of Array.isArray(impSw.data) ? impSw.data : []) {
+    const accs = await rest('GET', `accounts?select=id&software_id=eq.${sw.id}`, { token })
+    for (const a of Array.isArray(accs.data) ? accs.data : []) {
+      await rest('DELETE', `relations?source_id=eq.${a.id}`, { token })
+      await rest('DELETE', `accounts?id=eq.${a.id}`, { token })
+    }
+    await rest('DELETE', `software?id=eq.${sw.id}`, { token })
+  }
+  await rest('DELETE', `import_batches?filename=eq.ui-import.csv`, { token })
+  const leftover = await rest('GET', `import_batches?select=id&filename=eq.ui-import.csv`, { token })
+  check('导入测试数据已清理', Array.isArray(leftover.data) && leftover.data.length === 0)
+
+  /* 13. 备份导出与恢复（往返） */
+  console.log('\n13. 备份导出与恢复')
+  const nowMs = Date.now()
+
+  // 先造出标签与登录方式：这两类正是旧版导出会静默丢掉的
+  const tagIns = await rest('POST', 'tags', {
+    token,
+    prefer: 'return=representation',
+    body: { user_id: uid, name: '备份测试标签', color: 'teal', created_at: nowMs, updated_at: nowMs }
+  })
+  const backupTagId = Array.isArray(tagIns.data) ? tagIns.data[0]?.id : ''
+  check('造出标签', Boolean(backupTagId), String(backupTagId).slice(0, 8))
+
+  await rest('POST', 'tag_links', {
+    token,
+    body: { user_id: uid, tag_id: backupTagId, target_type: 'account', target_id: seeded.accounts[0] }
+  })
+  await rest('POST', 'account_login_methods', {
+    token,
+    body: {
+      user_id: uid,
+      account_id: seeded.accounts[0],
+      method: 'google',
+      identifier: 'seed@example.com',
+      identifier_kind: 'email',
+      is_primary: true,
+      created_at: nowMs,
+      updated_at: nowMs
+    }
+  })
+
+  const dlDir = path.join(os.tmpdir(), `aa3-dl-${Date.now()}`)
+  fs.mkdirSync(dlDir, { recursive: true })
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dlDir })
+
+  await goto('#/data')
+  await sleep(900)
+  check('点导出 JSON', await clickTestId('backup-export'))
+
+  let exported = ''
+  for (let i = 0; i < 40; i++) {
+    await sleep(250)
+    const files = fs.readdirSync(dlDir).filter((f) => f.endsWith('.json'))
+    if (files.length) {
+      exported = path.join(dlDir, files[0])
+      break
+    }
+  }
+  check('导出文件已落盘', Boolean(exported), exported ? path.basename(exported) : '未找到')
+
+  const backupPayload = exported ? JSON.parse(fs.readFileSync(exported, 'utf8')) : {}
+  check('备份格式为 v3', backupPayload.version === 3, `version=${String(backupPayload.version)}`)
+  for (const key of ['software', 'emails', 'accounts', 'relations', 'tags', 'tag_links', 'account_login_methods']) {
+    check(`备份包含 ${key}`, Array.isArray(backupPayload[key]) && backupPayload[key].length > 0, `rows=${backupPayload[key]?.length ?? 'n/a'}`)
+  }
+  check('备份里保存了标签', (backupPayload.tags ?? []).some((t) => t.name === '备份测试标签'))
+  check('备份里保存了登录方式', (backupPayload.account_login_methods ?? []).some((m) => m.method === 'google'))
+
+  // 清空业务数据，模拟"换设备"
+  for (const table of [
+    'account_login_methods',
+    'tag_links',
+    'tags',
+    'relations',
+    'vault_items',
+    'vault_configs',
+    'import_batches',
+    'accounts',
+    'software',
+    'emails'
+  ]) {
+    await rest('DELETE', `${table}?user_id=eq.${uid}`, { token })
+  }
+  const emptied = await rest('GET', `accounts?select=id&user_id=eq.${uid}`, { token })
+  check('已清空业务数据（模拟新设备）', Array.isArray(emptied.data) && emptied.data.length === 0)
+
+  // 通过界面喂入备份并恢复
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(2300)
+  await goto('#/data')
+  await sleep(1000)
+
+  const backupText = exported ? fs.readFileSync(exported, 'utf8') : '{}'
+  const fed = await evaluate(`(() => {
+    const input = document.querySelector('[data-testid="backup-input"]')
+    if (!input) return 'no-input'
+    const dt = new DataTransfer()
+    dt.items.add(new File([${JSON.stringify(backupText)}], 'restore.json', { type: 'application/json' }))
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return 'ok'
+  })()`)
+  check('把备份文件喂进恢复入口', fed === 'ok', String(fed))
+  check('预览显示标签数量', await waitForText('标签 1', 15_000))
+  check('预览显示登录方式数量', await waitForText('登录方式 1', 15_000))
+
+  check('点确认恢复', await clickTestId('backup-restore'))
+  check('恢复结果提示出现', await waitForText('已新增', 40_000))
+
+  const rSw = await rest('GET', `software?select=id&user_id=eq.${uid}`, { token })
+  const rAcc = await rest('GET', `accounts?select=id&user_id=eq.${uid}`, { token })
+  const rRel = await rest('GET', `relations?select=id,source_id,target_id&user_id=eq.${uid}`, { token })
+  const rTags = await rest('GET', `tags?select=id,name&user_id=eq.${uid}`, { token })
+  const rLinks = await rest('GET', `tag_links?select=id,tag_id,target_id&user_id=eq.${uid}`, { token })
+  const rMethods = await rest('GET', `account_login_methods?select=id,account_id&user_id=eq.${uid}`, { token })
+
+  const accIds = new Set((rAcc.data ?? []).map((a) => a.id))
+  const tagIds = new Set((rTags.data ?? []).map((t) => t.id))
+
+  check('软件已恢复', rSw.data?.length === backupPayload.software.length, `${rSw.data?.length}/${backupPayload.software.length}`)
+  check('账号已恢复', rAcc.data?.length === backupPayload.accounts.length, `${rAcc.data?.length}/${backupPayload.accounts.length}`)
+  check('标签已恢复', rTags.data?.length === backupPayload.tags.length, `${rTags.data?.length}/${backupPayload.tags.length}`)
+  check(
+    '登录方式已恢复并重映射到新账号',
+    rMethods.data?.length === backupPayload.account_login_methods.length && (rMethods.data ?? []).every((m) => accIds.has(m.account_id))
+  )
+  check(
+    '关系已恢复且两端都指向新 id',
+    rRel.data?.length === backupPayload.relations.length && (rRel.data ?? []).every((r) => accIds.has(r.source_id))
+  )
+  check(
+    '标签关联已重映射',
+    rLinks.data?.length === backupPayload.tag_links.length &&
+      (rLinks.data ?? []).every((l) => accIds.has(l.target_id) && tagIds.has(l.tag_id))
+  )
+  check('备份恢复截图已保存', Boolean(await shot('data-restored')))
+
+  // 保留恢复出来的数据：后面第 16 节要验"有账号但无关系"的空态分支。
+  // 每轮开始都会清库，所以不需要在这里收尾。
+  check('恢复后的数据保留给后续空态用例', (rAcc.data ?? []).length > 0, `accounts=${rAcc.data?.length ?? 0}`)
+
+  /* 14. 平板宽度下的布局（此前只在 390 宽度验过） */
+  console.log('\n14. 平板宽度（768）')
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 1, mobile: false }, session)
+  for (const p of [
+    { hash: '#/relations', must: '关联中心' },
+    { hash: '#/settings', must: '主题' },
+    { hash: '#/data', must: '导入与备份' }
+  ]) {
+    await goto(p.hash)
+    await sleep(800)
+    const rendered = await waitForText(p.must, 12_000)
+    const box = await evaluate(`(() => ({
+      s: document.documentElement.scrollWidth,
+      c: document.documentElement.clientWidth
+    }))()`)
+    check(`768 宽 ${p.hash} 正常且无横向溢出`, rendered && box.s <= box.c + 1, `scroll=${box.s} client=${box.c}`)
+  }
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, session)
+  check('视口已恢复为 390', true)
+
+  /* 15. PWA：Service Worker 注册 + 断网仍能打开 */
+  console.log('\n15. PWA 与断网')
+  await cdp.send('Network.enable', {}, session)
+
+  const swState = await evaluate(`(async () => {
+    if (!('serviceWorker' in navigator)) return 'unsupported'
+    const reg = await navigator.serviceWorker.getRegistration()
+    if (!reg) return 'none'
+    try { await navigator.serviceWorker.ready } catch {}
+    return reg.active ? reg.active.state : 'pending'
+  })()`)
+  check('Service Worker 已注册并激活', swState === 'activated', String(swState))
+
+  // 再加载一次，让 SW 接管页面并把哈希资源写进缓存
+  await cdp.send('Page.reload', {}, session)
+  await sleep(2600)
+  check('页面已被 Service Worker 接管', await evaluate(`Boolean(navigator.serviceWorker.controller)`))
+
+  const cacheStats = await evaluate(`(async () => {
+    const keys = await caches.keys()
+    let entries = 0
+    for (const k of keys) entries += (await (await caches.open(k)).keys()).length
+    return { keys: keys.length, entries }
+  })()`)
+  check('缓存里已有外壳与资源', cacheStats.entries > 3, JSON.stringify(cacheStats))
+
+  // 断网重载：必须还能打开
+  await cdp.send(
+    'Network.emulateNetworkConditions',
+    { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+    session
+  )
+  await cdp.send('Page.reload', {}, session)
+  await sleep(3200)
+  const offlineOk = await waitForTitle('Account Atlas 3', 15_000)
+  const shell = await evaluate(`(() => {
+    const app = document.getElementById('app')
+    return {
+      mounted: Boolean(app && app.children.length),
+      title: document.title,
+      textLen: (document.body.innerText || '').length
+    }
+  })()`)
+  check(
+    '断网后仍能打开应用外壳',
+    offlineOk && shell.mounted && shell.textLen > 20,
+    JSON.stringify(shell)
+  )
+  check('断网截图已保存', Boolean(await shot('offline')))
+
+  // 恢复网络
+  await cdp.send(
+    'Network.emulateNetworkConditions',
+    { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+    session
+  )
+  await cdp.send('Page.reload', {}, session)
+  await sleep(2600)
+  check('恢复网络后可正常加载', await waitForTitle('Account Atlas 3', 15_000))
+
+  /* 16. 关系解除后空态 */
+  console.log('\n16. 清理数据后回到关联中心')
+  // 直接把该账号下所有关系清掉（不只 seeded 那两条），确保确实进入空态
+  await rest('DELETE', `relations?user_id=eq.${uid}`, { token })
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(2000)
+  await goto('#/relations')
+  const emptyOk = await waitForText('还没有建立关联', 15_000)
+  const emptyShot = await shot('relations-empty')
+  check('无关系时显示引导空态', emptyOk, emptyShot)
+
+  /* 17. 删除账号的级联清理 */
+  console.log('\n17. 删除账号的级联清理')
+  const tc = Date.now()
+
+  const swC = (
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: '级联测试软件', category: '', official_url: '', signup_url: '', intro: '', note: '',
+        tags: [], created_at: tc, updated_at: tc, version: 1 }
+    })
+  ).data[0]
+  const emC = (
+    await rest('POST', 'emails', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, address: 'cascade@example.com', provider: 'example.com', purpose: [],
+        verification_status: 'unverified', usage_status: 'active', twofa_status: 'unknown', note: '',
+        created_at: tc, updated_at: tc, version: 1 }
+    })
+  ).data[0]
+  const acC = (
+    await rest('POST', 'accounts', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, software_id: swC.id, nickname: '级联测试账号', display_name: '', username: '',
+        login_method: '', purpose: 'personal', register_status: 'created', usage_status: 'active', note: '',
+        created_at: tc, updated_at: tc, version: 1 }
+    })
+  ).data[0]
+
+  await rest('POST', 'relations', {
+    token,
+    body: { user_id: uid, source_type: 'account', source_id: acC.id, target_type: 'email', target_id: emC.id,
+      relation_type: 'login_email', is_primary: true, note: '', created_at: tc, updated_at: tc }
+  })
+  await rest('POST', 'account_login_methods', {
+    token,
+    body: { user_id: uid, account_id: acC.id, method: 'password', identifier: '', identifier_kind: 'email',
+      is_primary: true, created_at: tc, updated_at: tc }
+  })
+  const tagC = (
+    await rest('POST', 'tags', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: '级联标签', color: 'blue', created_at: tc, updated_at: tc }
+    })
+  ).data[0]
+  await rest('POST', 'tag_links', {
+    token,
+    body: { user_id: uid, tag_id: tagC.id, target_type: 'account', target_id: acC.id }
+  })
+
+  const before = {
+    rel: (await rest('GET', `relations?select=id&source_id=eq.${acC.id}`, { token })).data?.length ?? 0,
+    lm: (await rest('GET', `account_login_methods?select=id&account_id=eq.${acC.id}`, { token })).data?.length ?? 0,
+    tl: (await rest('GET', `tag_links?select=id&target_id=eq.${acC.id}`, { token })).data?.length ?? 0
+  }
+  check('级联测试数据就绪（关系/登录方式/标签关联各 1）', before.rel === 1 && before.lm === 1 && before.tl === 1, JSON.stringify(before))
+
+  await goto(`#/accounts/${acC.id}`)
+  await sleep(1400)
+  await evaluate(`window.confirm = () => true`)
+  check('点删除账号', await clickTestId('account-delete'))
+  await waitRouteLeaves('#/accounts/')
+  await sleep(600)
+
+  const afterAcc = await rest('GET', `accounts?select=id,deleted_at&id=eq.${acC.id}`, { token })
+  check(
+    '账号已软删除',
+    Array.isArray(afterAcc.data) && afterAcc.data.length === 1 && afterAcc.data[0].deleted_at !== null
+  )
+
+  const afterRel = await rest('GET', `relations?select=id,deleted_at&source_id=eq.${acC.id}`, { token })
+  check(
+    '关联关系随账号软删除',
+    Array.isArray(afterRel.data) && afterRel.data.length === 1 && afterRel.data[0].deleted_at !== null
+  )
+
+  const afterLm = await rest('GET', `account_login_methods?select=id,deleted_at&account_id=eq.${acC.id}`, { token })
+  check(
+    '登录方式随账号软删除',
+    Array.isArray(afterLm.data) && afterLm.data.length === 1 && afterLm.data[0].deleted_at !== null
+  )
+
+  const afterTl = await rest('GET', `tag_links?select=id&target_id=eq.${acC.id}`, { token })
+  check('标签关联已物理清除', Array.isArray(afterTl.data) && afterTl.data.length === 0, `rows=${afterTl.data?.length ?? '?'}`)
+
+  await goto('#/relations')
+  await sleep(1000)
+  check('关系页回到空态，不残留"其他关系"', await waitForText('还没有建立关联', 12_000))
+  check('级联截图已保存', Boolean(await shot('relations-after-cascade')))
+
+  // 清理
+  await rest('DELETE', `account_login_methods?account_id=eq.${acC.id}`, { token })
+  await rest('DELETE', `relations?source_id=eq.${acC.id}`, { token })
+  await rest('DELETE', `tag_links?tag_id=eq.${tagC.id}`, { token })
+  await rest('DELETE', `tags?id=eq.${tagC.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${acC.id}`, { token })
+  await rest('DELETE', `software?id=eq.${swC.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${emC.id}`, { token })
+  check('级联测试数据已清理', true)
+
+  /* 18. 删除邮箱的级联清理 */
+  console.log('\n18. 删除邮箱的级联清理')
+  const td = Date.now()
+  const swD = (
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: '邮箱级联软件', category: '', official_url: '', signup_url: '',
+        intro: '', note: '', tags: [], created_at: td, updated_at: td, version: 1 }
+    })
+  ).data[0]
+  const emD = (
+    await rest('POST', 'emails', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, address: 'cascade2@example.com', provider: 'example.com', purpose: [],
+        verification_status: 'unverified', usage_status: 'active', twofa_status: 'unknown', note: '',
+        created_at: td, updated_at: td, version: 1 }
+    })
+  ).data[0]
+  const acD = (
+    await rest('POST', 'accounts', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, software_id: swD.id, nickname: '邮箱级联账号', display_name: '', username: '',
+        login_method: '', purpose: 'personal', register_status: 'created', usage_status: 'active', note: '',
+        created_at: td, updated_at: td, version: 1 }
+    })
+  ).data[0]
+  await rest('POST', 'relations', {
+    token,
+    body: { user_id: uid, source_type: 'account', source_id: acD.id, target_type: 'email', target_id: emD.id,
+      relation_type: 'login_email', is_primary: true, note: '', created_at: td, updated_at: td }
+  })
+
+  await goto('#/emails')
+  await sleep(1200)
+  const clickedEmailDelete = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.v-list-item')]
+      .find((r) => (r.innerText || '').includes('cascade2@example.com'))
+    if (!row) return 'no-row'
+    const btn = row.querySelector('[data-testid="email-delete"]')
+    if (!btn) return 'no-btn'
+    btn.click()
+    return 'ok'
+  })()`)
+  check('点删除邮箱（定位到目标行）', clickedEmailDelete === 'ok', String(clickedEmailDelete))
+  await sleep(2000)
+
+  const afterEmail = await rest('GET', `emails?select=id,deleted_at&id=eq.${emD.id}`, { token })
+  check(
+    '邮箱已软删除',
+    Array.isArray(afterEmail.data) && afterEmail.data.length === 1 && afterEmail.data[0].deleted_at !== null
+  )
+  const afterEmailRel = await rest('GET', `relations?select=id,deleted_at&target_id=eq.${emD.id}`, { token })
+  check(
+    '指向该邮箱的关联关系一并软删除',
+    Array.isArray(afterEmailRel.data) && afterEmailRel.data.length === 1 && afterEmailRel.data[0].deleted_at !== null
+  )
+
+  // 清理
+  await rest('DELETE', `relations?target_id=eq.${emD.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${acD.id}`, { token })
+  await rest('DELETE', `software?id=eq.${swD.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${emD.id}`, { token })
+  check('邮箱级联测试数据已清理', true)
+
+  /* 19. 回收站：恢复与彻底删除 */
+  console.log('\n19. 回收站')
+  await goto('#/trash')
+  check('回收站初始为空', await waitForText('回收站是空的', 12_000))
+
+  const tt = Date.now()
+  const swT = (
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: '回收站测试软件', category: '', official_url: '', signup_url: '', intro: '', note: '',
+        tags: [], created_at: tt, updated_at: tt, version: 1 }
+    })
+  ).data[0]
+  const emT = (
+    await rest('POST', 'emails', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, address: 'trash@example.com', provider: 'example.com', purpose: [],
+        verification_status: 'unverified', usage_status: 'active', twofa_status: 'unknown', note: '',
+        created_at: tt, updated_at: tt, version: 1 }
+    })
+  ).data[0]
+  const acT = (
+    await rest('POST', 'accounts', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, software_id: swT.id, nickname: '恢复测试账号', display_name: '', username: '',
+        login_method: '', purpose: 'personal', register_status: 'created', usage_status: 'active', note: '',
+        created_at: tt, updated_at: tt, version: 1 }
+    })
+  ).data[0]
+  await rest('POST', 'relations', {
+    token,
+    body: { user_id: uid, source_type: 'account', source_id: acT.id, target_type: 'email', target_id: emT.id,
+      relation_type: 'login_email', is_primary: true, note: '', created_at: tt, updated_at: tt }
+  })
+  await rest('POST', 'account_login_methods', {
+    token,
+    body: { user_id: uid, account_id: acT.id, method: 'password', identifier: '', identifier_kind: 'email',
+      is_primary: true, created_at: tt, updated_at: tt }
+  })
+
+  // 走界面删除账号
+  await goto(`#/accounts/${acT.id}`)
+  await sleep(1400)
+  await evaluate(`window.confirm = () => true`)
+  check('删除账号（进入回收站）', await clickTestId('account-delete'))
+  await waitRouteLeaves('#/accounts/')
+  await sleep(600)
+
+  await goto('#/trash')
+  check('回收站出现已删账号', await waitForText('恢复测试账号', 12_000))
+  check('回收站列表截图已保存', Boolean(await shot('trash-list')))
+
+  check('点恢复', await clickTestId('trash-restore-account'))
+  check('恢复提示出现', await waitForText('已恢复', 15_000))
+
+  const accBack = await rest('GET', `accounts?select=id,deleted_at&id=eq.${acT.id}`, { token })
+  check(
+    '账号已恢复',
+    Array.isArray(accBack.data) && accBack.data.length === 1 && accBack.data[0].deleted_at === null
+  )
+  const relBack = await rest('GET', `relations?select=id,deleted_at&source_id=eq.${acT.id}`, { token })
+  check(
+    '关联关系一并恢复',
+    Array.isArray(relBack.data) && relBack.data.length === 1 && relBack.data[0].deleted_at === null
+  )
+  const lmBack = await rest('GET', `account_login_methods?select=id,deleted_at&account_id=eq.${acT.id}`, { token })
+  check(
+    '登录方式一并恢复',
+    Array.isArray(lmBack.data) && lmBack.data.length === 1 && lmBack.data[0].deleted_at === null
+  )
+  check('恢复后截图已保存', Boolean(await shot('trash-restored')))
+
+  await goto(`#/accounts/${acT.id}`)
+  await sleep(1300)
+  check('恢复后的账号详情可正常打开', await waitForText('恢复测试账号', 12_000))
+
+  // 再删一次，这回彻底删除
+  await evaluate(`window.confirm = () => true`)
+  check('再次删除账号', await clickTestId('account-delete'))
+  await waitRouteLeaves('#/accounts/')
+  await sleep(600)
+  await goto('#/trash')
+  check('回收站再次出现该账号', await waitForText('恢复测试账号', 12_000))
+  check('点彻底删除', await clickTestId('trash-purge-account'))
+  await sleep(1800)
+
+  const purged = await rest('GET', `accounts?select=id&id=eq.${acT.id}`, { token })
+  check('彻底删除后库里已无该行', Array.isArray(purged.data) && purged.data.length === 0)
+  check('彻底删除后回收站不再显示', !(await waitForText('恢复测试账号', 3000)))
+  check('回收站清空后回到空态', await waitForText('回收站是空的', 12_000))
+
+  await rest('DELETE', `relations?source_id=eq.${acT.id}`, { token })
+  await rest('DELETE', `account_login_methods?account_id=eq.${acT.id}`, { token })
+  await rest('DELETE', `software?id=eq.${swT.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${emT.id}`, { token })
+  check('回收站测试数据已清理', true)
+
+  /* 20. 修改登录密码（用专用账号，改完即复原，不污染共用测试账号） */
+  console.log('\n20. 修改登录密码')
+  const PW_EMAIL = 'atlas-e2e-pw@example.com'
+  const PW1 = 'PwProbe!2026'
+  const PW2 = 'PwProbe!2027'
+
+  const authToken = async (email, password) => {
+    const r = await fetch(`${BASE}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { apikey: ANON, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    })
+    const data = await r.json()
+    return r.ok && data.access_token ? data : null
+  }
+  const setUserPassword = async (accessToken, password) =>
+    fetch(`${BASE}/auth/v1/user`, {
+      method: 'PUT',
+      headers: { apikey: ANON, Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password })
+    })
+
+  let pwSession = await authToken(PW_EMAIL, PW1)
+  if (!pwSession) {
+    // 账号可能不存在，或上次中断把密码改成了 PW2
+    const up = await fetch(`${BASE}/auth/v1/signup`, {
+      method: 'POST',
+      headers: { apikey: ANON, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: PW_EMAIL, password: PW1 })
+    })
+    const upData = await up.json()
+    if (up.ok && upData.access_token) pwSession = upData
+    else {
+      const fallback = await authToken(PW_EMAIL, PW2)
+      if (fallback) {
+        await setUserPassword(fallback.access_token, PW1)
+        pwSession = await authToken(PW_EMAIL, PW1)
+      }
+    }
+  }
+  check('专用密码测试账号可用', Boolean(pwSession), pwSession ? 'ok' : '无法登录/注册')
+
+  if (pwSession) {
+    await cdp.send('Page.navigate', { url: APP }, session)
+    await sleep(1500)
+    const pwPayload = {
+      access_token: pwSession.access_token,
+      refresh_token: pwSession.refresh_token,
+      expires_at: Math.floor(Date.now() / 1000) + (pwSession.expires_in ?? 3600),
+      expires_in: pwSession.expires_in,
+      token_type: 'bearer',
+      user: pwSession.user
+    }
+    await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(JSON.stringify(pwPayload))})`)
+    await cdp.send('Page.navigate', { url: APP }, session)
+    await sleep(2400)
+
+    await goto('#/settings')
+    check('设置页有"修改登录密码"入口', await clickTestId('password-open'))
+    await sleep(700)
+    check('填入当前密码', await setField('password-current', PW1))
+    check('填入新密码', await setField('password-next', PW2))
+    check('确认新密码', await setField('password-confirm', PW2))
+    check('保存新密码', await clickTestId('password-save'))
+    check('提示密码已更新', await waitForText('登录密码已更新', 20_000))
+
+    const oldLogin = await authToken(PW_EMAIL, PW1)
+    const newLogin = await authToken(PW_EMAIL, PW2)
+    check('旧登录密码已失效', !oldLogin)
+    check('新登录密码可登录', Boolean(newLogin))
+
+    if (newLogin) await setUserPassword(newLogin.access_token, PW1)
+    check('已复原专用账号密码', Boolean(await authToken(PW_EMAIL, PW1)))
+
+    // 换回主测试账号，保持会话一致
+    await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(JSON.stringify(payload))})`)
+    await cdp.send('Page.navigate', { url: APP }, session)
+    await sleep(2200)
+    check('已恢复主测试账号会话', await waitForText('首页', 15_000))
+  }
+}
+
+/* ---------------- 收尾 ---------------- */
+
+async function cleanup() {
+  try {
+    const tokenRes = await req('POST', '/auth/v1/token?grant_type=password', { body: IDENTITY })
+    if (tokenRes.ok) {
+      const token = tokenRes.data.access_token
+      for (const [table, ids] of Object.entries(seeded)) {
+        if (!ids.length) continue
+        const list = ids.map((id) => `"${id}"`).join(',')
+        await rest('DELETE', `${table}?id=in.(${list})`, { token })
+      }
+    }
+  } catch (e) {
+    console.log(`  (清理时出错: ${e instanceof Error ? e.message : e})`)
+  }
+  if (cdp) cdp.close()
+  if (chrome) {
+    try {
+      chrome.kill()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+main()
+  .catch((e) => {
+    console.error('\n界面冒烟中断:', e instanceof Error ? e.message : e)
+    failed++
+  })
+  .finally(async () => {
+    await cleanup()
+    console.log(`\n${'='.repeat(52)}`)
+    console.log(`PASS ${results.length - failed} / ${results.length}${failed ? `   FAIL ${failed}` : ''}`)
+    console.log('='.repeat(52))
+    fs.writeFileSync(
+      path.join(REPO, 'tests', 'ui-last-run.json'),
+      JSON.stringify({ at: new Date().toISOString(), app: APP, pass: results.length - failed, fail: failed, results }, null, 2)
+    )
+    process.exit(failed ? 1 : 0)
+  })

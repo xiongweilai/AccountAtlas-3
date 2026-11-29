@@ -65,7 +65,7 @@ async function submit() {
 }
 
 async function remove(row: EmailRow) {
-  if (!window.confirm(`删除邮箱 ${row.address}？关联关系不会自动删除。`)) return
+  if (!window.confirm(`删除邮箱 ${row.address}？与它相关的关联关系会一并移除。`)) return
   try {
     await deleteEmail(row.id)
     await load()
@@ -96,7 +96,7 @@ watch(
         <h1 class="text-h5 font-weight-bold mb-1">邮箱</h1>
         <p class="aa-subtitle mb-0">{{ rows.length }} 个邮箱 · 数据在 Supabase</p>
       </div>
-      <v-btn icon="mdi-plus" color="primary" size="small" elevation="2" @click="openAdd" />
+      <v-btn icon="mdi-plus" color="primary" size="small" elevation="2" data-testid="email-add" @click="openAdd"  aria-label="添加" />
     </header>
 
     <v-card v-if="loading">
@@ -108,8 +108,8 @@ watch(
         <template v-for="(row, i) in rows" :key="row.id">
           <v-list-item>
             <template #prepend>
-              <v-avatar size="40" color="#F2F2F5">
-                <span class="text-body-2 font-weight-bold" style="color: #6e6e73">{{ row.address.slice(0, 1).toUpperCase() }}</span>
+              <v-avatar size="40" color="var(--aa-surface-2)">
+                <span class="text-body-2 font-weight-bold" style="color: var(--aa-text-2)">{{ row.address.slice(0, 1).toUpperCase() }}</span>
               </v-avatar>
             </template>
             <v-list-item-title>{{ row.address }}</v-list-item-title>
@@ -118,7 +118,7 @@ watch(
               {{ VERIFICATION_LABEL[row.verification_status] }} · {{ USAGE_LABEL[row.usage_status] }}
             </v-list-item-subtitle>
             <template #append>
-              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(row)" />
+              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" data-testid="email-delete" @click="remove(row)"  aria-label="删除" />
             </template>
           </v-list-item>
           <v-divider v-if="i < rows.length - 1" class="ms-16" />
@@ -139,7 +139,14 @@ watch(
       <v-card>
         <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加邮箱</v-card-title>
         <v-card-text class="px-5">
-          <v-text-field v-model="form.address" label="邮箱地址" type="email" placeholder="name@example.com" autofocus />
+          <v-text-field
+            v-model="form.address"
+            label="邮箱地址"
+            type="email"
+            placeholder="name@example.com"
+            autofocus
+            data-testid="email-address"
+          />
           <v-text-field v-model="form.provider" label="服务商" placeholder="Gmail / Outlook / 自建" />
           <v-text-field v-model="form.purpose" label="用途" placeholder="AI / 开发 / 日常" />
           <v-select
@@ -157,7 +164,7 @@ watch(
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
           <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" @click="submit">保存</v-btn>
+          <v-btn color="primary" :loading="busy" data-testid="email-save" @click="submit">保存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>

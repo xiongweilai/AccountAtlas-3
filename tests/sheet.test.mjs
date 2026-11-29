@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { parseWorkbook, autoMap } from '../.tmp/sheet.mjs'
 import * as XLSX from 'xlsx'
 
@@ -41,4 +42,5 @@ check('XLSX 解析', parsedXlsx.rows.length === 1 && parsedXlsx.rows[0]['邮箱'
 
 const failed = results.filter((x) => !x).length
 console.log(`\n${results.length - failed}/${results.length} 通过`)
+fs.writeFileSync(new URL('./sheet-last-run.json', import.meta.url), JSON.stringify({ at: new Date().toISOString(), pass: results.length - failed, fail: failed }, null, 2))
 process.exit(failed ? 1 : 0)

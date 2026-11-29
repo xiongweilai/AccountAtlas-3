@@ -11,6 +11,8 @@
 
 ## 本地运行
 
+在**仓库根目录**（即本文件所在目录）执行：
+
 ```bash
 npm install
 cp .env.example .env   # 填入自己的 Supabase URL 与 anon key
@@ -21,14 +23,44 @@ npm run dev            # http://127.0.0.1:5173
 
 ```bash
 npm run build
-npm run preview        # http://127.0.0.1:4174
+npm run preview        # http://127.0.0.1:5174
+npm run serve          # http://127.0.0.1:5180，固定端口、禁缓存，纯静态
 ```
+
+`base` 为 `./`、路由为 hash 模式，所以 `dist/` 可直接丢到任意静态托管（含子路径），不需要服务端重写规则。
+
+已带 PWA 支持：`dist/manifest.webmanifest` + `dist/sw.js` + 图标，手机浏览器可"添加到主屏幕"，断网时仍能打开应用外壳。Service Worker **只在生产构建注册**，开发模式不注册，不会干扰热更新。若发版后想强制刷新，改 `public/sw.js` 里的缓存版本号即可。
+
+## 验证
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm run build       # vite build（路由级分块，首屏 JS 538 kB / gzip 171 kB）
+npm run test:icons  # 图标登记守卫：61 个图标全部已登记
+npm run test:totp   # TOTP / 二维码：9/9
+npm run test:sheet  # 表格解析与列映射：10/10
+npm run test:schema # 迁移 ↔ 线上库结构核对：45/45
+npm run test:contrast # 设计令牌 WCAG AA 对比度：26/26
+npm run test:e2e    # 真实 Supabase 数据面：28/28（含 RLS 隔离断言）
+npm run test:deploy # 可部署性：28/28（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
+npm run test:ui     # 无头 Chrome 渲染/交互/表单/保险库/链路/导入/备份往返/级联删除/回收站/PWA：221/221，需先 npm run serve
+npm run test:a11y   # 无头 Chrome 无障碍审计（名称/标题/键盘）：66/66，需先 npm run serve
+npm run test:docs   # 文档与实际的数字核对：23/23
+npm run test:all    # icons + totp + sheet + schema + contrast + e2e
+```
+
+`test:e2e` 需要可用的 `.env`，会真实注册/登录两个固定测试账号并写库，结束时清理业务行。结果写入 `tests/e2e-last-run.json`。
+`test:ui` 走 Chrome DevTools Protocol，不依赖 Playwright；截图落在 `evidence/ui/`。
+`test:deploy` 会自动在 5181 起一个 `BASE=/atlas` 的临时静态服务，验证产物放到子路径也能跑。
 
 ## 数据库
 
-- 迁移文件：[`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql)
-- 17 张表，全部启用 RLS，策略为 `auth.uid() = user_id`
-- 在 Supabase SQL Editor 中整段执行即可
+迁移文件按顺序执行：
+
+- `supabase/migrations/0001_init.sql` — 17 张表、索引、RLS、新用户自动建 profile 的触发器
+- `supabase/migrations/0002_account_login_method.sql` — 补 `accounts.login_method`（线上已有该列，0001 曾缺）
+
+17 张表全部启用 RLS，策略为 `auth.uid() = user_id`；`software_templates` / `password_managers` 为公共只读。可在 Supabase SQL Editor 中整段执行。
 
 ## 设计系统
 
@@ -36,10 +68,10 @@ npm run preview        # http://127.0.0.1:4174
 
 ## 当前阶段
 
-P1：邮箱 / 软件 CRUD 已接入 Supabase；账号与关系表已建好但界面待做。进度见 [`PROGRESS.md`](PROGRESS.md)。
+P0–P5 功能已全部实现（含关联中心、Canvas 2D 关系图、暗色模式、页面动效），数据面 / 界面 / 可部署性均有可复现的自动化验证——**保险库的加密与解锁链路已被真实浏览器用例覆盖**。首屏 JS 经路由分割与 `xlsx` 动态导入降至 538 kB（gzip 171 kB）。**尚未上线**——产物与 `netlify.toml` / `vercel.json` 已就绪，只差托管账号。详见 [`PROGRESS.md`](PROGRESS.md)。
 
 ## 安全
 
 - 前端只持有 anon key（受 RLS 保护），`service_role` 不进前端
 - `.env` 不入库，仓库只提供 `.env.example`
-- 保险库（P2）将采用 Argon2id 派生 + AES-256-GCM，密文才允许上云
+- 保险库：Argon2id（19 MiB / t=2 / p=1）派生 KEK → 包裹随机 DEK → AES-256-GCM 加密条目，每条密文用 AAD 绑定自身 id；DEK 仅存内存，锁定时清空

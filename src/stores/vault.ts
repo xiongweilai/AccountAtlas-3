@@ -4,6 +4,7 @@ import {
   isUnlocked,
   lockVault,
   openItem,
+  rewrapWithNewPassphrase,
   sealItem,
   unlockVault,
   unlockWithRecoveryKey,
@@ -77,6 +78,14 @@ export const useVaultStore = defineStore('vault', {
       this.unlocked = false
       this.items = []
       this.recoveryKey = ''
+    },
+
+    async changePassphrase(oldPassphrase: string, newPassphrase: string) {
+      if (!this.config) throw new Error('还没有创建保险库')
+      const next = await rewrapWithNewPassphrase(oldPassphrase, newPassphrase, this.config)
+      await saveVaultConfig(next)
+      this.config = next
+      this.touch()
     },
 
     touch() {

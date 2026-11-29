@@ -51,7 +51,12 @@ watch(
 <template>
   <v-app>
     <v-main :class="chrome ? 'pb-16' : ''">
-      <router-view />
+      <router-view v-slot="{ Component }">
+        <!-- 只做进场：离场动画会让每次切页多等一个淡出，手感变慢 -->
+        <Transition name="aa-page" appear>
+          <component :is="Component" />
+        </Transition>
+      </router-view>
     </v-main>
 
     <v-bottom-navigation v-if="chrome" :model-value="active" grow height="56">

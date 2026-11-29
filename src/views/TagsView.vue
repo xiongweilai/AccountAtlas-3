@@ -51,7 +51,7 @@ onMounted(load)
 <template>
   <div class="aa-page">
     <div class="d-flex align-center mb-3">
-      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()"  aria-label="返回" />
       <div class="mx-auto text-center"><span class="text-body-2 font-weight-medium" style="color: var(--aa-text-2)">标签</span></div>
       <div style="width: 36px" />
     </div>
@@ -72,11 +72,11 @@ onMounted(load)
         <template v-for="(t, i) in tags" :key="t.id">
           <v-list-item>
             <template #prepend>
-              <v-avatar size="32" color="#F2F2F5"><v-icon icon="mdi-circle" size="12" color="primary" /></v-avatar>
+              <v-avatar size="32" color="var(--aa-surface-2)"><v-icon icon="mdi-circle" size="12" color="primary" /></v-avatar>
             </template>
             <v-list-item-title>{{ t.name }}</v-list-item-title>
             <template #append>
-              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(t)" />
+              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(t)"  aria-label="删除" />
             </template>
           </v-list-item>
           <v-divider v-if="i < tags.length - 1" class="ms-14" />

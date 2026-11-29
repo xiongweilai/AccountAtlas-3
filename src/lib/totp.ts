@@ -11,7 +11,7 @@ export interface TotpParams {
   algorithm: 'SHA1' | 'SHA256' | 'SHA512'
 }
 
-export function base32Decode(input: string): Uint8Array {
+export function base32Decode(input: string): Uint8Array<ArrayBuffer> {
   const clean = input.replace(/[\s-]/g, '').toUpperCase().replace(/=+$/, '')
   let bits = 0
   let value = 0

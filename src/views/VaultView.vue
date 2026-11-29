@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVaultStore } from '../stores/vault'
 import { VAULT_ITEM_LABEL, type VaultItemType } from '../lib/vaultApi'
 import { copyWithClear } from '../lib/clipboard'
+import { totpCode, type TotpParams } from '../lib/totp'
 
 const vault = useVaultStore()
 const router = useRouter()
@@ -20,6 +21,36 @@ const form = ref({ type: 'recovery_code' as VaultItemType, label: '', content: '
 const addError = ref('')
 const revealId = ref('')
 const revealed = ref('')
+const notice = ref('')
+
+const changeOpen = ref(false)
+const changeBusy = ref(false)
+const changeError = ref('')
+const changeForm = ref({ old: '', next: '', confirm: '' })
+
+/** TOTP 条目的实时验证码：解锁状态下每秒刷新，锁定时清空 */
+const codes = ref<Record<string, { code: string; remaining: number }>>({})
+let ticker = 0
+
+async function refreshCodes() {
+  if (!vault.unlocked) return
+  for (const item of vault.items) {
+    if (item.item_type !== 'totp') continue
+    try {
+      const payload = JSON.parse(await vault.reveal(item.id)) as TotpParams
+      codes.value[item.id] = await totpCode(payload)
+    } catch {
+      codes.value[item.id] = { code: '——', remaining: 0 }
+    }
+  }
+}
+
+function startTicker() {
+  window.clearInterval(ticker)
+  ticker = window.setInterval(() => {
+    if (vault.unlocked && vault.items.some((i) => i.item_type === 'totp')) void refreshCodes()
+  }, 1000)
+}
 
 const status = computed(() => (!vault.config ? '尚未创建' : vault.unlocked ? '已解锁' : '已锁定'))
 
@@ -71,6 +102,7 @@ async function addItem() {
     await vault.addItem(form.value.type, form.value.label || VAULT_ITEM_LABEL[form.value.type], form.value.content)
     addOpen.value = false
     form.value = { type: 'recovery_code', label: '', content: '' }
+    await refreshCodes()
   } catch (e) {
     addError.value = e instanceof Error ? e.message : '保存失败'
   } finally {
@@ -94,7 +126,10 @@ async function reveal(id: string) {
 
 async function copyItem(id: string) {
   try {
-    const text = await vault.reveal(id)
+    // TOTP 复制的是"当前验证码"，不是密钥本身——否则粘到别处是个不能用的字符串
+    const item = vault.items.find((i) => i.id === id)
+    const text = item?.item_type === 'totp' ? (codes.value[id]?.code ?? '') : await vault.reveal(id)
+    if (!text) throw new Error('验证码还没算出来，稍等一下')
     await copyWithClear(text, 30)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '复制失败'
@@ -110,20 +145,55 @@ async function copyRecoveryKey() {
   await copyWithClear(vault.recoveryKey, 0)
 }
 
+async function submitChange() {
+  changeError.value = ''
+  notice.value = ''
+  if (changeForm.value.next.length < 8) {
+    changeError.value = '新口令至少 8 位'
+    return
+  }
+  if (changeForm.value.next !== changeForm.value.confirm) {
+    changeError.value = '两次输入不一致'
+    return
+  }
+  changeBusy.value = true
+  try {
+    await vault.changePassphrase(changeForm.value.old, changeForm.value.next)
+    changeOpen.value = false
+    changeForm.value = { old: '', next: '', confirm: '' }
+    notice.value = '安全口令已更新，已加密的条目无需重新加密。'
+  } catch (e) {
+    changeError.value = e instanceof Error ? e.message : '修改失败'
+  } finally {
+    changeBusy.value = false
+  }
+}
+
 onMounted(async () => {
+  // ready 只表示"配置读过了"；每次回到页面都要重新拉一次列表，
+  // 否则在别处删/恢复的条目在这页看不到变化。
   if (!vault.ready) await vault.init()
+  else if (vault.unlocked) await vault.refresh()
+  startTicker()
+  if (vault.unlocked) void refreshCodes()
+})
+
+onBeforeUnmount(() => {
+  window.clearInterval(ticker)
 })
 </script>
 
 <template>
   <div class="aa-page">
     <header class="d-flex align-center mb-4">
-      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()" />
+      <v-btn icon="mdi-chevron-left" variant="text" size="small" @click="router.back()"  aria-label="返回" />
       <div class="mx-auto text-center">
         <div class="text-body-2 font-weight-medium" style="color: var(--aa-text-2)">安全保险库</div>
       </div>
-      <v-btn icon="mdi-lock-outline" variant="text" size="small" :disabled="!vault.unlocked" @click="vault.lock()" />
+      <v-btn icon="mdi-lock-outline" variant="text" size="small" :disabled="!vault.unlocked" @click="vault.lock()"  aria-label="锁定保险库" />
     </header>
+
+    <h1 class="aa-sr-only">保险库</h1>
 
     <v-card class="pa-5 mb-4">
       <div class="d-flex align-center">
@@ -141,10 +211,16 @@ onMounted(async () => {
     <v-card v-if="!vault.config" class="pa-5">
       <div class="text-body-1 font-weight-bold mb-1">创建保险库</div>
       <div class="aa-subtitle mb-4">口令只用于派生密钥，不上传、不可找回。忘记口令时只能用恢复密钥。</div>
-      <v-text-field v-model="pass" label="安全口令（至少 8 位）" type="password" autocomplete="new-password" />
-      <v-text-field v-model="confirmPass" label="再输入一次" type="password" autocomplete="new-password" />
+      <v-text-field v-model="pass" label="安全口令（至少 8 位）" type="password" autocomplete="new-password" data-testid="vault-pass" />
+      <v-text-field
+        v-model="confirmPass"
+        label="再输入一次"
+        type="password"
+        autocomplete="new-password"
+        data-testid="vault-pass-confirm"
+      />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-      <v-btn block color="primary" size="large" :loading="busy" @click="create">创建保险库</v-btn>
+      <v-btn block color="primary" size="large" :loading="busy" data-testid="vault-create" @click="create">创建保险库</v-btn>
     </v-card>
 
     <!-- 一次性恢复密钥 -->
@@ -152,11 +228,13 @@ onMounted(async () => {
       <div class="text-body-1 font-weight-bold mb-1">这是你的恢复密钥</div>
       <div class="aa-subtitle mb-4">只显示这一次。抄写到离线位置，不要截图存在网盘里。</div>
       <div class="pa-4 mb-4" style="background: #1d1d1f; border-radius: 12px; text-align: center">
-        <span class="mono" style="color: #fff; letter-spacing: 0.12em; font-size: 15px">{{ vault.recoveryKey }}</span>
+        <span class="mono" style="color: #fff; letter-spacing: 0.12em; font-size: 15px" data-testid="vault-recovery-key">{{
+          vault.recoveryKey
+        }}</span>
       </div>
       <div class="d-flex" style="gap: 10px">
         <v-btn variant="outlined" class="flex-grow-1" prepend-icon="mdi-content-copy" @click="copyRecoveryKey">复制</v-btn>
-        <v-btn color="primary" class="flex-grow-1" @click="vault.recoveryKey = ''">我已保存</v-btn>
+        <v-btn color="primary" class="flex-grow-1" data-testid="vault-recovery-saved" @click="vault.recoveryKey = ''">我已保存</v-btn>
       </div>
     </v-card>
 
@@ -166,10 +244,25 @@ onMounted(async () => {
         <v-tab value="pass">安全口令</v-tab>
         <v-tab value="recovery">恢复密钥</v-tab>
       </v-tabs>
-      <v-text-field v-if="mode === 'pass'" v-model="pass" label="安全口令" type="password" autocomplete="current-password" @keyup.enter="unlock" />
-      <v-text-field v-else v-model="recoveryInput" label="恢复密钥" placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX" @keyup.enter="unlock" />
-      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-      <v-btn block color="primary" size="large" :loading="busy" @click="unlock">解锁</v-btn>
+      <v-text-field
+        v-if="mode === 'pass'"
+        v-model="pass"
+        label="安全口令"
+        type="password"
+        autocomplete="current-password"
+        data-testid="vault-unlock-pass"
+        @keyup.enter="unlock"
+      />
+      <v-text-field
+        v-else
+        v-model="recoveryInput"
+        label="恢复密钥"
+        placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX"
+        data-testid="vault-unlock-recovery"
+        @keyup.enter="unlock"
+      />
+      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="vault-error">{{ error }}</v-alert>
+      <v-btn block color="primary" size="large" :loading="busy" data-testid="vault-unlock" @click="unlock">解锁</v-btn>
       <div class="aa-subtitle mt-3" style="text-align: center">15 分钟无操作会自动锁定</div>
     </v-card>
 
@@ -178,7 +271,7 @@ onMounted(async () => {
       <div class="d-flex align-center mb-2">
         <h2 class="aa-h2">密文条目</h2>
         <v-spacer />
-        <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">新增</v-btn>
+        <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-plus" data-testid="vault-add" @click="addOpen = true">新增</v-btn>
       </div>
 
       <v-card v-if="vault.items.length" class="mb-4">
@@ -186,19 +279,36 @@ onMounted(async () => {
           <template v-for="(item, i) in vault.items" :key="item.id">
             <v-list-item>
               <template #prepend>
-                <v-avatar size="40" color="#F2F2F5">
-                  <v-icon icon="mdi-key-outline" size="18" style="color: #6e6e73" />
+                <v-avatar size="40" color="var(--aa-surface-2)">
+                  <v-icon icon="mdi-key-outline" size="18" style="color: var(--aa-text-2)" />
                 </v-avatar>
               </template>
               <v-list-item-title>{{ item.label }}</v-list-item-title>
               <v-list-item-subtitle>
-                {{ VAULT_ITEM_LABEL[item.item_type] }} ·
-                {{ revealId === item.id ? revealed : '••••••••' }}
+                <template v-if="item.item_type === 'totp'">
+                  {{ VAULT_ITEM_LABEL[item.item_type] }} ·
+                  <span class="mono" data-testid="vault-totp-code" style="letter-spacing: 0.1em">{{
+                    codes[item.id]?.code ?? '——————'
+                  }}</span>
+                  <span class="ms-1" data-testid="vault-totp-remaining">{{ codes[item.id]?.remaining ?? 0 }}s</span>
+                </template>
+                <template v-else>
+                  {{ VAULT_ITEM_LABEL[item.item_type] }} ·
+                  {{ revealId === item.id ? revealed : '••••••••' }}
+                </template>
               </v-list-item-subtitle>
               <template #append>
-                <v-btn icon="mdi-eye-outline" size="small" variant="text" @click="reveal(item.id)" />
-                <v-btn icon="mdi-content-copy" size="small" variant="text" @click="copyItem(item.id)" />
-                <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="removeItem(item.id)" />
+                <v-btn
+                  v-if="item.item_type !== 'totp'"
+                  icon="mdi-eye-outline"
+                  size="small"
+                  variant="text"
+                  data-testid="vault-reveal"
+                  @click="reveal(item.id)"
+                  aria-label="显示或隐藏"
+                />
+                <v-btn icon="mdi-content-copy" size="small" variant="text" data-testid="vault-copy" @click="copyItem(item.id)"  aria-label="复制" />
+                <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" data-testid="vault-item-delete" @click="removeItem(item.id)"  aria-label="删除" />
               </template>
             </v-list-item>
             <v-divider v-if="i < vault.items.length - 1" class="ms-16" />
@@ -215,7 +325,11 @@ onMounted(async () => {
       </v-card>
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-      <v-btn block variant="outlined" prepend-icon="mdi-lock-outline" @click="vault.lock()">立即锁定</v-btn>
+      <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-3" data-testid="vault-notice">{{ notice }}</v-alert>
+      <v-btn block variant="text" prepend-icon="mdi-lock-outline" class="mb-2" data-testid="vault-change-pass" @click="changeOpen = true">
+        修改安全口令
+      </v-btn>
+      <v-btn block variant="outlined" prepend-icon="mdi-lock-outline" data-testid="vault-lock" @click="vault.lock()">立即锁定</v-btn>
     </template>
 
     <v-dialog v-model="addOpen" persistent>
@@ -226,15 +340,39 @@ onMounted(async () => {
             v-model="form.type"
             label="类型"
             :items="Object.entries(VAULT_ITEM_LABEL).map(([value, title]) => ({ value, title }))"
+            data-testid="vault-item-type"
           />
-          <v-text-field v-model="form.label" label="标题" placeholder="例如 GitHub 恢复码" />
-          <v-textarea v-model="form.content" label="内容" rows="4" spellcheck="false" />
+          <v-text-field v-model="form.label" label="标题" placeholder="例如 GitHub 恢复码" data-testid="vault-item-label" />
+          <v-textarea v-model="form.content" label="内容" rows="4" spellcheck="false" data-testid="vault-item-content" />
           <v-alert v-if="addError" type="error" variant="tonal" density="compact">{{ addError }}</v-alert>
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
           <v-btn variant="text" @click="addOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" @click="addItem">加密保存</v-btn>
+          <v-btn color="primary" :loading="busy" data-testid="vault-item-save" @click="addItem">加密保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="changeOpen" persistent>
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">修改安全口令</v-card-title>
+        <v-card-text class="px-5">
+          <v-text-field v-model="changeForm.old" label="当前口令" type="password" data-testid="vault-old-pass" />
+          <v-text-field v-model="changeForm.next" label="新口令（至少 8 位）" type="password" data-testid="vault-new-pass" />
+          <v-text-field
+            v-model="changeForm.confirm"
+            label="再输入一次"
+            type="password"
+            data-testid="vault-new-pass-confirm"
+          />
+          <v-alert v-if="changeError" type="error" variant="tonal" density="compact">{{ changeError }}</v-alert>
+          <div class="aa-subtitle mt-2">只重新包裹密钥，已加密的条目不会重写；恢复密钥仍然有效。</div>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="changeOpen = false">取消</v-btn>
+          <v-btn color="primary" :loading="changeBusy" data-testid="vault-change-save" @click="submitChange">保存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
