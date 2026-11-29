@@ -49,6 +49,7 @@ function docLine(text, key) {
 const SUITES = [
   { key: 'test:totp', file: 'totp-last-run.json' },
   { key: 'test:sheet', file: 'sheet-last-run.json' },
+  { key: 'test:vault', file: 'vault-last-run.json' },
   { key: 'test:schema', file: 'schema-last-run.json' },
   { key: 'test:contrast', file: 'contrast-last-run.json' },
   { key: 'test:deadcode', file: 'deadcode-last-run.json' },

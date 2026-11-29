@@ -13,6 +13,7 @@
     "test:totp": "esbuild src/lib/totp.ts --bundle --format=esm --platform=node --outfile=.tmp/totp.mjs && node tests/totp.test.mjs",
     "test:icons": "node tests/icons.test.mjs",
     "test:sheet": "esbuild src/lib/sheet.ts --bundle --format=esm --platform=node --external:xlsx --outfile=.tmp/sheet.mjs && node tests/sheet.test.mjs",
+    "test:vault": "esbuild src/lib/crypto.ts --bundle --format=esm --platform=node --outfile=.tmp/crypto.mjs && node tests/vault-crypto.test.mjs",
     "test:e2e": "node tests/e2e-api.mjs",
     "test:schema": "node tests/schema-drift.mjs",
     "test:ui": "node tests/ui-smoke.mjs",
@@ -24,7 +25,7 @@
     "verify": "node scripts/verify.mjs",
     "audit:mutation": "node scripts/mutation-check.mjs .",
     "test:deploy": "node tests/deploy-check.mjs",
-    "test:all": "npm run test:icons && npm run test:totp && npm run test:sheet && npm run test:schema && npm run test:contrast && npm run test:deadcode && npm run test:e2e"
+    "test:all": "npm run test:icons && npm run test:totp && npm run test:sheet && npm run test:vault && npm run test:schema && npm run test:contrast && npm run test:deadcode && npm run test:e2e"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

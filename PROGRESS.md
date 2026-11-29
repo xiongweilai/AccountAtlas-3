@@ -54,6 +54,7 @@
 | — | **登录失败提示可读**（实测发现中文界面弹出英文 `Invalid login credentials`；已把常见 GoTrue 报错纳入 `friendlyError()` 映射。新增 `test:degraded`：它**不要求后端可用**，故障期照样能验证"用户看到什么"） | `npm run test:degraded` → 8/8 | 已修复 |
 | — | **清除恒真断言**（反审发现 8 条 `check(..., true)` 永远为真却计入总数，等于往覆盖率里掺水；已分别换成真实校验——视口尺寸、四张表清理结果、软件行是否真被删除。另把 `!x.ok \|\| rows===0` 这种"失败也算通过"的条件收紧为 `status ∈ {401,403} \|\| rows===0`） | `npm run test:deadcode` 新增 2 条静态守卫，实测插入假断言会变红 | 已修复 |
 | — | **变异检查（断言有效性抽检）**：故意破坏实现，确认对应套件变红。6 个变异覆盖源码（TOTP 步长、列名映射、对比度令牌、认证文案、图标登记、死代码）+ 迁移文件。首轮 3/4、次轮 6/7，两处漏检都成了真实修复：①TOTP 默认 period 从未被测；②**改源码但套件测的是构建产物，不重建则变异根本没进入被测对象**（已给需要构建的用例加 rebuild）。现 7/7 全检出。 | `npm run audit:mutation`（发布前可选，会临时改动源码并重建再还原） | 已实现 |
+| — | **加密原语单测**（保险库的核心安全属性此前只有界面流程覆盖：把 sealItem/openItem 的 AAD 都改成空串，界面一切正常但"密文不能被挪用到别的条目"已经失效。新增 11 条直接对原语的断言：AAD 不匹配/缺失/少一字符必败、错误密钥必败、篡改密文或 IV 必败、每次 IV 不同） | `npm run test:vault` → 11/11；变异检查植入"忽略 AAD"后立即变红 | 已实现 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -86,16 +87,17 @@ npm run build       # vite build，通过
 npm run test:icons  # 61 个图标全部已登记（防"?"图标回归）
 npm run test:totp   # 15/15
 npm run test:sheet  # 10/10
+npm run test:vault  # 11/11，AES-GCM 往返 / AAD 绑定 / 篡改必败 / IV 随机
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
 npm run test:deadcode # 6/6，无死代码 / 无孤立路由 / 无恒真断言
 npm run test:degraded # 8/8，后端不可用/凭据错误时登录提示是否可读（故障期仍可跑）
 npm run test:e2e    # 32/32，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 27/27，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
-npm run test:ui     # 286/286，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
+npm run test:ui     # 287/287，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 文档里的测试计数与体积数字必须等于实际（自检项，不写死数字）
-npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e（不含 ui/a11y，它们需要浏览器与服务）
+npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcode + e2e
 ```
 
 `test:e2e` 走的是与 App 完全相同的链路（GoTrue 注册/登录 + PostgREST + RLS），断言覆盖：

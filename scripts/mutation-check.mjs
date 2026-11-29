@@ -25,6 +25,16 @@ function run(script) {
 
 const cases = [
   {
+    name: 'AAD 不再参与加密（密文可被挪用到别的条目）',
+    file: 'src/lib/crypto.ts',
+    mutate: (t) =>
+      t.replace(
+        "  if (aad !== undefined) (params as { additionalData?: Uint8Array }).additionalData = utf8(aad)",
+        '  // 变异检查：故意忽略 AAD'
+      ),
+    suite: 'test:vault'
+  },
+  {
     name: 'TOTP 时间步长 30 → 60',
     file: 'src/lib/totp.ts',
     mutate: (t) => t.replace("period: Number(q.get('period') ?? 30),", "period: Number(q.get('period') ?? 60),"),

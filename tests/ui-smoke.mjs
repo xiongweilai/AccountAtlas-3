@@ -270,6 +270,20 @@ async function clickAt(selector) {
 }
 
 /** 点带 data-testid 的元素 */
+/**
+ * 等某个 data-testid 出现。固定 sleep 在机器负载高时会翻车
+ * （页面还没请求完就点，结果点到空气）。
+ */
+async function waitForTestId(id, timeoutMs = 15_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const exists = await evaluate(`Boolean(document.querySelector('[data-testid="${id}"]'))`)
+    if (exists) return true
+    await sleep(200)
+  }
+  return false
+}
+
 async function clickTestId(id) {
   return evaluate(`(() => {
     const el = document.querySelector('[data-testid=${JSON.stringify(id)}]')
@@ -1994,7 +2008,7 @@ for (let i = 0; i < 30; i++) {
     // 账号（从软件详情进入，顺便验证详情页可直达）
     if (fSwId) {
       await goto(`#/software/${fSwId}`)
-      await sleep(1400)
+      check('软件详情页已就绪', await waitForTestId('account-add'))
       check('新用户创建账号', await clickTestId('account-add'))
       await sleep(700)
       await setField('account-nickname', '首个账号')
