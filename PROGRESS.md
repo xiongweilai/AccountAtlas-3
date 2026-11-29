@@ -44,6 +44,8 @@
 | — | **纳入版本控制**（安装 Git 2.56.1；本阶段改动提交为 `9e23c07`，59 文件 +5756/−262；标签 `delivery-20261129`；生成物已加 `.gitignore`） | `git status` 工作区干净、`git log -1` | 已完成 |
 | — | **冷加载性能快照**（注销 SW + 禁用缓存后测：FCP 约 60 ms、DOMContentLoaded 约 50 ms、14 个请求、传输约 973 KB、JS 堆约 12 MB。注：本地静态服务不压缩，生产托管 gzip 后约 170 KB） | `npm run test:ui` 第 21 节，4 条宽松预算断言 | 已实现 |
 | — | **后端不可达时的错误处理**（实测发现界面弹的是 `TypeError: Failed to fetch`；集中为 `friendlyError()`，网络类错误翻成"网络不可用，请检查连接后重试"，其余去掉 JS 异常前缀；32 处 catch 统一） | `npm run test:ui` 第 22 节：阻断 `*/rest/v1/*` → 不白屏、弹窗不关、提示可读；恢复后重试落库成功 | 已修复 |
+| — | **触摸交互已验证**（CDP 触摸事件点击底部导航，路由与页面渲染均正确；此前只测鼠标点击） | `npm run test:ui` 第 23 节 | 已实现 |
+| — | **跨浏览器一致**（同一套用例在 Chrome 158 与 Edge 158 上逐条比对：界面 234/234、无障碍 66/66，断言集合与结果完全相同） | 同轮两次运行结果 JSON 比对 | 已验证 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -58,7 +60,7 @@ npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
 npm run test:e2e    # 28/28，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
-npm run test:ui     # 234/234，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
+npm run test:ui     # 241/241，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 23/23，文档里的测试计数与体积数字必须等于实际（防文档失真）
 npm run test:all    # icons + totp + sheet + schema + contrast + e2e（不含 ui/a11y，它们需要浏览器与服务）

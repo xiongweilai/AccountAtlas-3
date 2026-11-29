@@ -1645,6 +1645,45 @@ async function main() {
   const saved = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })
   check('重试后确实落库', Array.isArray(saved.data) && saved.data.length === 1, `rows=${saved.data?.length ?? '?'}`)
   check('清掉该测试数据', Boolean((await rest('DELETE', `emails?address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })).ok))
+
+  /* 23. 触摸设备交互（用触摸事件而非鼠标） */
+  console.log('\n23. 触摸设备交互')
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, session)
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, session)
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(2600)
+
+  // 按可见文字定位底栏按钮，再用 CDP 派发 touchStart/touchEnd
+  const tapByText = async (scopeSelector, text) => {
+    const box = await evaluate(`(() => {
+      const els = [...document.querySelectorAll(${JSON.stringify(scopeSelector)})]
+      const el = els.find((e) => (e.innerText || '').includes(${JSON.stringify(text)}))
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height) return null
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    if (!box) return false
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x, y: box.y }] }, session)
+    await sleep(70)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, session)
+    return true
+  }
+
+  check('底部导航可见', await waitForText('首页', 12_000))
+  check('触摸点击「邮箱」标签', await tapByText('.v-bottom-navigation .v-btn', '邮箱'))
+  await sleep(1400)
+  const hashAfterTap = String(await evaluate('location.hash'))
+  check('触摸点击后路由切到邮箱', hashAfterTap.includes('/emails'), hashAfterTap)
+  check('邮箱页内容已渲染', await waitForText('数据在 Supabase', 15_000))
+
+  check('触摸点击「设置」标签', await tapByText('.v-bottom-navigation .v-btn', '设置'))
+  await sleep(1400)
+  const hashAfterTap2 = String(await evaluate('location.hash'))
+  check('触摸点击后路由切到设置', hashAfterTap2.includes('/settings'), hashAfterTap2)
+  check('触摸截图已保存', Boolean(await shot('touch-settings')))
+
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, session)
 }
 
 /* ---------------- 收尾 ---------------- */
