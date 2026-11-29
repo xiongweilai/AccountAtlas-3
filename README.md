@@ -1,4 +1,4 @@
-﻿# Account Atlas 3
+# Account Atlas 3
 
 个人数字身份与应用关系管理中心。管理「邮箱 ↔ 软件账号 ↔ 手机号」之间的真实关系，不是密码管理器。
 
@@ -50,6 +50,7 @@ npm run test:sheet    # 表格解析与列映射：10/10
 npm run test:schema   # 迁移 ↔ 线上库结构核对：45/45
 npm run test:contrast # 设计令牌 WCAG AA 对比度：26/26
 npm run test:deadcode # 死代码与孤立路由：4/4
+npm run test:degraded # 后端故障时的登录提示：8/8（不依赖后端）
 npm run test:e2e      # 真实 Supabase 数据面：33/33（含 RLS 隔离断言）
 npm run test:deploy   # 可部署性：28/28（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
 npm run test:ui       # 无头 Chrome 端到端：286/286（需先 npm run serve）

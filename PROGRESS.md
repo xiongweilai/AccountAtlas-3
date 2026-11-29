@@ -51,6 +51,7 @@
 | — | **模板注册引导可用**（此前模板的 `prerequisites` / `registration_steps` / `security_guidance` 只存在库里，界面完全看不到——「注册引导」是死数据。现在选中模板即在弹窗展示引导，创建时记录 `template_id`，详情页持续可见；`toLines()` 兼容数组/字符串两种历史形态） | `npm run test:ui` 第 26 节（8 条） | 已修复 |
 | — | **死代码守卫**（`loadCounts()` 与 `Counts` 接口自始无人调用，首页一直用已取到的列表自己算——已删除；`parseDelimited` 改为内部函数。守卫会找出"导出但无人引用"和"注册但无入口"，已实测插入假导出会变红） | `npm run test:deadcode` → 4/4 | 已实现 |
 | — | **新用户首次使用链路**（注册全新账号 → 首页空态有 6 个入口不是空白页 → 软件空态有添加按钮 → 建软件/邮箱/账号 → 首页计数联动 1/1/1 并派生 3 项待办；顺带确认"建完账号自动进详情"是产品有意行为） | `npm run test:ui` 第 27 节（17 条） | 已验证 |
+| — | **登录失败提示可读**（实测发现中文界面弹出英文 `Invalid login credentials`；已把常见 GoTrue 报错纳入 `friendlyError()` 映射。新增 `test:degraded`：它**不要求后端可用**，故障期照样能验证"用户看到什么"） | `npm run test:degraded` → 8/8 | 已修复 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -62,7 +63,7 @@ npm run verify              # 单次全量
 npm run verify -- --twice   # 连跑两遍，逐条比对 10 个套件的断言（约 16 分钟）
 ```
 
-它按正确顺序执行 8 个步骤（前置检查 / typecheck / build / 服务 / test:all / deploy / ui / a11y / docs），
+它按正确顺序执行 9 个步骤（前置检查 / typecheck / build / 服务 / test:all / deploy / ui / a11y / degraded / docs），
 把每步结论写进 `evidence/verify-<时间戳>.txt`，任一步失败即以非 0 退出。
 `test:docs` 必须最后跑：它比对的是其它套件刚写出的数字，顺序错了等于拿旧数字比对。
 
@@ -86,6 +87,7 @@ npm run test:sheet  # 10/10
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
 npm run test:deadcode # 4/4，无"无人引用的导出"与"无入口的路由"
+npm run test:degraded # 8/8，后端不可用/凭据错误时登录提示是否可读（故障期仍可跑）
 npm run test:e2e    # 33/33，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
 npm run test:ui     # 286/286，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
@@ -121,11 +123,11 @@ npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e�
 
 | 项 | 数值 |
 |---|---|
-| **首屏 JS** | **545,658 B** —— 单个入口 chunk |
+| **首屏 JS** | **546,377 B** —— 单个入口 chunk |
 | 按需 JS | 另 21 个异步 chunk，合计 753,344 B（最大的是 xlsx 429,433，其余均 < 160 kB） |
 | CSS | 368,775 B / 8 文件（主 342,424，另 7 个组件按需块） |
 | 字体 | Inter 400/500/600/700，8 文件 221,304 B |
-| `dist/` 合计 | 45 文件 / 1,943,890 B（1.85 MB） |
+| `dist/` 合计 | 45 文件 / 1,944,609 B（1.85 MB） |
 | 源码 | `src/` 38 文件（14 视图 + 2 组件 + 3 store + 13 lib），6,309 非空行 |
 
 优化历程：`@mdi/js` 按需 SVG path（模板仍写 `mdi-xxx`）→ `vite-plugin-vuetify` 按需注册组件 → 移除 `@mdi/font` 图标字体 → 路由级代码分割 → `xlsx` 动态导入。

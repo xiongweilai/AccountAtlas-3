@@ -102,11 +102,14 @@ async function backendReachable() {
   try {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), 8000)
+    // 判据是「能拿到 HTTP 响应」，不是某个特定状态码。
+    // 曾经用 GET /rest/v1/ + 只认 200/404 判断，结果 PostgREST 返回 401，
+    // 就被误判成"后端不可达"——那是假阴性，比不检查更糟。
     const r = await fetch(`${url}/rest/v1/`, { headers: { apikey: key }, signal: ctrl.signal })
     clearTimeout(timer)
-    return { ok: r.ok || r.status === 404, detail: `HTTP ${r.status}` }
+    return { ok: true, detail: `HTTP ${r.status}（能收到响应即视为可达）` }
   } catch (e) {
-    return { ok: false, detail: `连接超时或被阻断（${e instanceof Error ? e.message : String(e)}）` }
+    return { ok: false, detail: `连接失败（${e instanceof Error ? e.message : String(e)}）` }
   }
 }
 
@@ -181,25 +184,25 @@ async function pipeline(title) {
     log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`)
   }
 
-  log(`\n[0/8] 前置检查`)
+  log(`\n[0/9] 前置检查`)
   log(`  .env: ${fs.existsSync(path.join(REPO, '.env')) ? '存在' : '缺失（test:e2e 会失败）'}`)
   log(`  端口: ${PORT}`)
 
-  log(`\n[1/8] typecheck`)
+  log(`\n[1/9] typecheck`)
   {
     const r = runNode([path.join('node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'])
     interesting(r.out).forEach((l) => log('  ' + l))
     record('typecheck', r.ok, r.ok ? '0 错误' : `exit ${r.code}`)
   }
 
-  log(`\n[2/8] build`)
+  log(`\n[2/9] build`)
   {
     const r = runNpm('build', process.env)
     interesting(r.out).forEach((l) => log('  ' + l))
     record('build', r.ok, r.ok ? '产物已生成' : `exit ${r.code}`)
   }
 
-  log(`\n[3/8] 静态服务`)
+  log(`\n[3/9] 静态服务`)
   {
     let up = await serverUp()
     if (!up) {
@@ -233,7 +236,7 @@ async function pipeline(title) {
   }
   log(`  后端可达（${backend.detail}）`)
 
-  log(`\n[4/8] test:all（图标 / TOTP / 解析 / schema / 对比度 / 死代码 / 数据面）`)
+  log(`\n[4/9] test:all（图标 / TOTP / 解析 / schema / 对比度 / 死代码 / 数据面）`)
   {
     const r = runNpm('test:all', env)
     interesting(r.out).forEach((l) => log('  ' + l))
@@ -251,7 +254,14 @@ async function pipeline(title) {
     record(script, r.ok, `exit ${r.code}`)
   }
 
-  log(`\n[8/8] test:docs（文档一致性，必须最后）`)
+  log(`\n[8/9] test:degraded（登录失败提示，不依赖后端）`)
+  {
+    const r = runNpm('test:degraded', env)
+    interesting(r.out).forEach((l) => log('  ' + l))
+    record('test:degraded', r.ok, `exit ${r.code}`)
+  }
+
+  log(`\n[9/9] test:docs（文档一致性，必须最后）`)
   {
     const r = runNpm('test:docs', env)
     interesting(r.out).forEach((l) => log('  ' + l))

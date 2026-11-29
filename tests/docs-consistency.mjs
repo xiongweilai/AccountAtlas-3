@@ -52,6 +52,7 @@ const SUITES = [
   { key: 'test:schema', file: 'schema-last-run.json' },
   { key: 'test:contrast', file: 'contrast-last-run.json' },
   { key: 'test:deadcode', file: 'deadcode-last-run.json' },
+  { key: 'test:degraded', file: 'degraded-last-run.json' },
   { key: 'test:e2e', file: 'e2e-last-run.json' },
   { key: 'test:deploy', file: 'deploy-last-run.json' },
   { key: 'test:ui', file: 'ui-last-run.json' },
