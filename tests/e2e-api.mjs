@@ -444,6 +444,30 @@ async function main() {
   const anonRows = Array.isArray(anonRead.data) ? anonRead.data.length : -1
   check('匿名无令牌读不到私有表', !anonRead.ok || anonRows === 0, `HTTP ${anonRead.status} rows=${anonRows}`)
 
+  /* 6.5 模板库内容守卫：界面上的"注册引导"依赖这批数据，删空了功能就变空壳 */
+  section('6.5 模板库内容')
+  const tplRes = await rest('GET', 'software_templates?select=name,category,prerequisites,registration_steps,security_guidance,is_active', {})
+  const tpls = Array.isArray(tplRes.data) ? tplRes.data : []
+  check('模板库可读', tplRes.ok, `HTTP ${tplRes.status}`)
+  check('模板数量不少于 10 条（防被删空）', tpls.length >= 10, `${tpls.length} 条`)
+  check('每条模板都有名称与分类', tpls.every((t) => String(t.name || '').trim() && String(t.category || '').trim()), '')
+
+  const asLines = (v) => (Array.isArray(v) ? v.filter(Boolean).length : typeof v === 'string' ? v.trim().length : 0)
+  const withGuide = tpls.filter(
+    (t) => asLines(t.prerequisites) + asLines(t.registration_steps) + asLines(t.security_guidance) > 0
+  )
+  check('每条模板都至少带一条引导内容', withGuide.length === tpls.length, `${withGuide.length}/${tpls.length}`)
+
+  const badShape = tpls.filter((t) =>
+    ['prerequisites', 'registration_steps', 'security_guidance'].some((k) => {
+      const v = t[k]
+      if (v === null || v === undefined) return false
+      if (Array.isArray(v)) return v.some((x) => typeof x !== 'string')
+      return typeof v !== 'string'
+    })
+  )
+  check('引导字段只有数组/字符串两种形态', badShape.length === 0, badShape.map((t) => t.name).slice(0, 3).join(', '))
+
   /* 7. 清理 */
   section('7. 清理测试数据')
   let cleaned = 0

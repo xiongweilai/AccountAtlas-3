@@ -15,7 +15,7 @@
 | P1d | 账号-邮箱关系 CRUD（登录/绑定/通知/账单/恢复） | e2e §3 §4（relations 往返 + 联查） | 可用 |
 | P2 | 保险库：Argon2id 派生、AES-256-GCM、恢复密钥、自动锁定、密文条目 | 代码审查（`src/lib/crypto.ts`、`vault.ts`）；e2e §3（`vault_configs`/`vault_items` 往返） | 可用 |
 | P2.5 | 密码入库、TOTP 实时验证码（扫码/图片/手输） | `npm run test:totp` → 9/9（RFC 6238 向量 + 二维码解码） | 可用 |
-| P3 | 官方模板库、注册引导、待办派生、待办中心、全局搜索 | 构建 + 代码路径；无自动化交互测试 | 可用，未自动化 |
+| P3 | 官方模板库、注册引导、待办派生、待办中心、全局搜索 | 模板库 14 条 + 注册引导 + 内容守卫；交互有自动化用例 | 可用，已自动化 |
 | P4 | 导入（XLSX/XLS/CSV/JSON/TXT）、列映射、去重、批次整批撤销、导出 JSON | `npm run test:sheet` → 10/10；e2e §3（`import_batches` 往返） | 可用 |
 | P4.5 | 从备份恢复、首页/设置入口补全、标签 | e2e §3（`tags`/`tag_links` 往返） | 可用 |
 | — | **关联中心**（账号 ↔ 邮箱关系视图、按账号分组、解除关系、未关联账号提示、真空态） | `npm run test:ui` 12 项断言 + 截图；此前该页是写死的空状态 | 已实现 |
@@ -61,7 +61,7 @@ npm run test:totp   # 9/9
 npm run test:sheet  # 10/10
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
-npm run test:e2e    # 28/28，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
+npm run test:e2e    # 33/33，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
 npm run test:ui     # 266/266，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
