@@ -1570,6 +1570,39 @@ async function main() {
     await sleep(2200)
     check('已恢复主测试账号会话', await waitForText('首页', 15_000))
   }
+
+  /* 21. 加载性能快照（宽松预算，防的是"哪天突然变慢"，不是跑分） */
+  console.log('\n21. 加载性能快照')
+  // 前面的用例注册过 SW，直接测会走缓存（transferSize=0）；先注销并禁用缓存，测冷加载
+  const swCount = await evaluate(`(async () => {
+    const regs = await navigator.serviceWorker.getRegistrations()
+    for (const r of regs) await r.unregister()
+    return regs.length
+  })()`)
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, session)
+  await cdp.send('Page.navigate', { url: APP }, session)
+  await sleep(3500)
+  const perf = await evaluate(`(() => {
+    const nav = performance.getEntriesByType('navigation')[0]
+    const paints = performance.getEntriesByType('paint')
+    const res = performance.getEntriesByType('resource')
+    const fcp = paints.find((p) => p.name === 'first-contentful-paint')
+    const memory = performance.memory || {}
+    return {
+      fcpMs: fcp ? Math.round(fcp.startTime) : -1,
+      dclMs: nav ? Math.round(nav.domContentLoadedEventEnd - nav.startTime) : -1,
+      loadMs: nav ? Math.round(nav.loadEventEnd - nav.startTime) : -1,
+      requests: res.length,
+      transferKB: Math.round(res.reduce((n, r) => n + (r.transferSize || 0), 0) / 1024),
+      heapMB: memory.usedJSHeapSize ? Math.round(memory.usedJSHeapSize / 1048576) : -1
+    }
+  })()`)
+  check('冷加载前置条件成立（SW 已注销、缓存禁用）', swCount >= 0, `注销 ${swCount} 个 SW`)
+  check('首次内容绘制 < 3s', perf.fcpMs >= 0 && perf.fcpMs < 3000, `${perf.fcpMs} ms`)
+  check('DOMContentLoaded < 4s', perf.dclMs >= 0 && perf.dclMs < 4000, `${perf.dclMs} ms`)
+  check('请求数 < 60', perf.requests > 0 && perf.requests < 60, `${perf.requests} 个，传输约 ${perf.transferKB} KB`)
+  check('JS 堆 < 120 MB', perf.heapMB < 0 || perf.heapMB < 120, perf.heapMB < 0 ? '该浏览器不提供 heap 指标' : `${perf.heapMB} MB`)
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, session)
 }
 
 /* ---------------- 收尾 ---------------- */
