@@ -812,11 +812,8 @@ async function main() {
   check('点恢复密文条目', await clickTestId('trash-restore-vault_item'))
   await sleep(1200)
 
-  const itemBack = await rest(
-    'GET',
-    `vault_items?select=id,deleted_at,cipher_ct&label=eq.${encodeURIComponent('E2E 恢复码')}`,
-    { token }
-  )
+  const itemBackRows = await waitForRest(token, `vault_items?select=id,deleted_at,cipher_ct&label=eq.${encodeURIComponent('E2E 恢复码')}`, (rows) => Array.isArray(rows) && rows[0] && rows[0].deleted_at === null)
+  const itemBack = { data: itemBackRows }
   const restoredRow = Array.isArray(itemBack.data) ? itemBack.data[0] : null
   check('密文条目已恢复', Boolean(restoredRow) && restoredRow.deleted_at === null)
   check('恢复后密文本体未被改动', Boolean(beforeCt) && restoredRow?.cipher_ct === beforeCt)
@@ -1295,7 +1292,8 @@ async function main() {
   await waitRouteLeaves('#/accounts/')
   await sleep(600)
 
-  const afterAcc = await rest('GET', `accounts?select=id,deleted_at&id=eq.${acC.id}`, { token })
+  const afterAccRows = await waitForRest(token, `accounts?select=id,deleted_at&id=eq.${acC.id}`, (rows) => Array.isArray(rows) && rows[0]?.deleted_at)
+  const afterAcc = { data: afterAccRows }
   check(
     '账号已软删除',
     Array.isArray(afterAcc.data) && afterAcc.data.length === 1 && afterAcc.data[0].deleted_at !== null
@@ -1492,9 +1490,17 @@ for (let i = 0; i < 30; i++) {
   check('点彻底删除', await clickTestId('trash-purge-account'))
   await sleep(1800)
 
-  const purged = await rest('GET', `accounts?select=id&id=eq.${acT.id}`, { token })
-  check('彻底删除后库里已无该行', Array.isArray(purged.data) && purged.data.length === 0)
-  check('彻底删除后回收站不再显示', !(await waitForText('恢复测试账号', 3000)))
+  // 彻底删除是异步写库：轮询等待，不靠固定延时
+  const purged = await waitForRest(token, `accounts?select=id&id=eq.${acT.id}`, (rows) => Array.isArray(rows) && rows.length === 0)
+  check('彻底删除后库里已无该行', Array.isArray(purged) && purged.length === 0, `rows=${purged?.length ?? '?'}`)
+  // 回收站里可能残留提示条，按「列表行」判断而不是整页文本
+  let stillInTrash = true
+  for (let i = 0; i < 25; i++) {
+    await sleep(300)
+    stillInTrash = await evaluate(`[...document.querySelectorAll('.v-list-item')].some((r) => (r.innerText || '').includes('恢复测试账号'))`)
+    if (!stillInTrash) break
+  }
+  check('彻底删除后回收站不再显示', !stillInTrash)
   check('回收站清空后回到空态', await waitForText('回收站是空的', 12_000))
 
   await rest('DELETE', `relations?source_id=eq.${acT.id}`, { token })
@@ -1655,8 +1661,8 @@ for (let i = 0; i < 30; i++) {
   await sleep(500)
   check('恢复后重试保存', await clickTestId('email-save'))
   check('重试成功并出现在列表', await waitForText('offline-save@example.com', 20_000))
-  const saved = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })
-  check('重试后确实落库', Array.isArray(saved.data) && saved.data.length === 1, `rows=${saved.data?.length ?? '?'}`)
+  const saved = await waitForRest(token, `emails?select=id&address=eq.${encodeURIComponent('offline-save@example.com')}`, (rows) => Array.isArray(rows) && rows.length === 1)
+  check('重试后确实落库', Array.isArray(saved) && saved.length === 1, `rows=${saved?.length ?? '?'}`)
   check('清掉该测试数据', Boolean((await rest('DELETE', `emails?address=eq.${encodeURIComponent('offline-save@example.com')}`, { token })).ok))
 
   /* 23. 触摸设备交互（用触摸事件而非鼠标） */
@@ -1941,8 +1947,8 @@ for (let i = 0; i < 30; i++) {
     await sleep(2500)
 
     const freshToken = freshUp.access_token
-    const fSw = await rest('GET', `software?select=id&name=eq.${encodeURIComponent('首次使用测试软件')}`, { token: freshToken })
-    const fSwId = Array.isArray(fSw.data) ? fSw.data[0]?.id : null
+    const fSw = await waitForRest(freshToken, `software?select=id&name=eq.${encodeURIComponent('首次使用测试软件')}`, (rows) => Array.isArray(rows) && rows.length > 0)
+    const fSwId = Array.isArray(fSw) ? fSw[0]?.id : null
     check('软件已落库', Boolean(fSwId), String(fSwId).slice(0, 8))
 
     // 邮箱
