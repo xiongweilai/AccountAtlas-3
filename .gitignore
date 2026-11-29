@@ -11,3 +11,4 @@ Thumbs.db
 # 测试运行产物：截图与逐次日志，可用 npm run test:* 重新生成
 evidence/
 tests/*-last-run.json
+tests/*-aborted.json
