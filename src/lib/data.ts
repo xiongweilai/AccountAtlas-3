@@ -205,7 +205,216 @@ export async function undoBatch(id: string): Promise<number> {
   return removed
 }
 
-/* ---------------- 导出 ---------------- */
+/* ---------------- 从备份恢复 ---------------- */
+
+export interface BackupPayload {
+  format: string
+  version: number
+  software?: Record<string, unknown>[]
+  emails?: Record<string, unknown>[]
+  accounts?: Record<string, unknown>[]
+  relations?: Record<string, unknown>[]
+  vault_items?: Record<string, unknown>[]
+}
+
+export interface BackupPreview {
+  payload: BackupPayload
+  counts: { software: number; accounts: number; emails: number; relations: number; secrets: number }
+  vaultIncluded: boolean
+}
+
+export async function readBackupFile(file: File): Promise<BackupPreview> {
+  let payload: BackupPayload
+  try {
+    payload = JSON.parse(await file.text())
+  } catch {
+    throw new Error('文件不是合法 JSON')
+  }
+  if (payload.format !== 'account-atlas-backup') throw new Error('不是 Account Atlas 备份文件')
+  if (payload.version !== 2) throw new Error(`备份版本 ${String(payload.version)} 不受支持`)
+  const c = {
+    software: payload.software?.length ?? 0,
+    accounts: payload.accounts?.length ?? 0,
+    emails: payload.emails?.length ?? 0,
+    relations: payload.relations?.length ?? 0,
+    secrets: payload.vault_items?.length ?? 0
+  }
+  if (!c.software && !c.accounts && !c.emails) throw new Error('备份里没有可恢复的数据')
+  return { payload, counts: c, vaultIncluded: c.secrets > 0 }
+}
+
+function uuid(): string {
+  return crypto.randomUUID()
+}
+
+/** 恢复到当前账号：保留结构，重复项跳过，id 全部重映射 */
+export async function restoreBackup(preview: BackupPreview): Promise<{ inserted: number; skipped: number }> {
+  const userId = await userIdOf()
+  const t = now()
+  const p = preview.payload
+  const idMap = new Map<string, string>()
+  let inserted = 0
+  let skipped = 0
+
+  const { data: swRows } = await supabase.from('software').select('id,name').is('deleted_at', null)
+  const { data: emailRows } = await supabase.from('emails').select('id,address').is('deleted_at', null)
+  const swByName = new Map<string, string>(((swRows ?? []) as { id: string; name: string }[]).map((r) => [r.name.toLowerCase(), r.id]))
+  const emailByAddr = new Map<string, string>(((emailRows ?? []) as { id: string; address: string }[]).map((r) => [r.address.toLowerCase(), r.id]))
+
+  for (const row of p.software ?? []) {
+    const name = String(row.name ?? '').trim()
+    if (!name) {
+      skipped++
+      continue
+    }
+    const exist = swByName.get(name.toLowerCase())
+    if (exist) {
+      idMap.set(String(row.id), exist)
+      skipped++
+      continue
+    }
+    const id = uuid()
+    const { error } = await supabase.from('software').insert({
+      id,
+      user_id: userId,
+      name,
+      category: String(row.category ?? ''),
+      official_url: String(row.official_url ?? ''),
+      signup_url: String(row.signup_url ?? ''),
+      intro: String(row.intro ?? ''),
+      note: String(row.note ?? ''),
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      created_at: t,
+      updated_at: t,
+      version: 1
+    })
+    if (error) throw new Error(error.message)
+    idMap.set(String(row.id), id)
+    swByName.set(name.toLowerCase(), id)
+    inserted++
+  }
+
+  for (const row of p.emails ?? []) {
+    const address = String(row.address ?? '').trim()
+    if (!address) {
+      skipped++
+      continue
+    }
+    const exist = emailByAddr.get(address.toLowerCase())
+    if (exist) {
+      idMap.set(String(row.id), exist)
+      skipped++
+      continue
+    }
+    const id = uuid()
+    const { error } = await supabase.from('emails').insert({
+      id,
+      user_id: userId,
+      address,
+      provider: String(row.provider ?? ''),
+      purpose: Array.isArray(row.purpose) ? row.purpose : [],
+      verification_status: String(row.verification_status ?? 'unverified'),
+      usage_status: String(row.usage_status ?? 'active'),
+      twofa_status: String(row.twofa_status ?? 'unknown'),
+      backup_code_saved: Boolean(row.backup_code_saved),
+      note: String(row.note ?? ''),
+      created_at: t,
+      updated_at: t,
+      version: 1
+    })
+    if (error) throw new Error(error.message)
+    idMap.set(String(row.id), id)
+    emailByAddr.set(address.toLowerCase(), id)
+    inserted++
+  }
+
+  for (const row of p.accounts ?? []) {
+    const softwareId = idMap.get(String(row.software_id ?? ''))
+    if (!softwareId) {
+      skipped++
+      continue
+    }
+    const nickname = String(row.nickname ?? '未命名账号')
+    const username = String(row.username ?? '')
+    const { data: dup } = await supabase
+      .from('accounts')
+      .select('id')
+      .eq('software_id', softwareId)
+      .eq('nickname', nickname)
+      .eq('username', username)
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (dup) {
+      idMap.set(String(row.id), (dup as { id: string }).id)
+      skipped++
+      continue
+    }
+    const id = uuid()
+    const { error } = await supabase.from('accounts').insert({
+      id,
+      user_id: userId,
+      software_id: softwareId,
+      nickname,
+      display_name: String(row.display_name ?? ''),
+      username,
+      login_method: String(row.login_method ?? ''),
+      purpose: String(row.purpose ?? 'personal'),
+      register_status: String(row.register_status ?? 'created'),
+      usage_status: String(row.usage_status ?? 'active'),
+      note: String(row.note ?? ''),
+      created_at: t,
+      updated_at: t,
+      version: 1
+    })
+    if (error) throw new Error(error.message)
+    idMap.set(String(row.id), id)
+    inserted++
+  }
+
+  for (const row of p.relations ?? []) {
+    const from = idMap.get(String(row.source_id ?? ''))
+    const to = idMap.get(String(row.target_id ?? ''))
+    if (!from || !to) {
+      skipped++
+      continue
+    }
+    const { error } = await supabase.from('relations').insert({
+      user_id: userId,
+      source_type: String(row.source_type ?? 'account'),
+      source_id: from,
+      target_type: String(row.target_type ?? 'email'),
+      target_id: to,
+      relation_type: String(row.relation_type ?? 'login_email'),
+      is_primary: Boolean(row.is_primary),
+      note: String(row.note ?? ''),
+      created_at: t,
+      updated_at: t
+    })
+    if (error) throw new Error(error.message)
+    inserted++
+  }
+
+  for (const row of p.vault_items ?? []) {
+    const ownerId = row.owner_id ? idMap.get(String(row.owner_id)) ?? null : null
+    const { error } = await supabase.from('vault_items').insert({
+      user_id: userId,
+      owner_type: ownerId ? String(row.owner_type ?? 'account') : 'other',
+      owner_id: ownerId,
+      item_type: String(row.item_type ?? 'note'),
+      label: String(row.label ?? '导入密文'),
+      cipher_iv: String(row.cipher_iv ?? ''),
+      cipher_ct: String(row.cipher_ct ?? ''),
+      remaining_count: row.remaining_count ?? null,
+      created_at: t,
+      updated_at: t,
+      version: 1
+    })
+    if (error) throw new Error(error.message)
+    inserted++
+  }
+
+  return { inserted, skipped }
+}
 
 export async function exportBackup(): Promise<number> {
   const tables = ['software', 'accounts', 'emails', 'relations', 'vault_items'] as const

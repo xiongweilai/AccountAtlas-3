@@ -14,8 +14,10 @@ const todos = ref<DerivedTodo[]>([])
 const centers = [
   { path: '/emails', title: '邮箱中心', desc: '邮箱、用途与关联', icon: 'mdi-email-outline', color: '#3478F6' },
   { path: '/software', title: '软件中心', desc: '软件与多个账号', icon: 'mdi-apps', color: '#8B5CF6' },
-  { path: '/todos', title: '待办中心', desc: '该补的、该验证的', icon: 'mdi-clipboard-text-outline', color: '#0D9488' },
-  { path: '/vault', title: '安全保险库', desc: '密码与验证码', icon: 'mdi-shield-lock-outline', color: '#188038' }
+  { path: '/relations', title: '关联中心', desc: '登录 / 绑定 / 恢复关系', icon: 'mdi-link-variant', color: '#0D9488' },
+  { path: '/todos', title: '待办中心', desc: '该补的、该验证的', icon: 'mdi-clipboard-text-outline', color: '#E37400' },
+  { path: '/vault', title: '安全保险库', desc: '密码与验证码', icon: 'mdi-shield-lock-outline', color: '#188038' },
+  { path: '/data', title: '导入与备份', desc: '表格导入、导出恢复', icon: 'mdi-database-arrow-down-outline', color: '#5F6368' }
 ]
 
 onMounted(async () => {

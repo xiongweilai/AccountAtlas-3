@@ -12,6 +12,7 @@ import SettingsView from './views/SettingsView.vue'
 import DataView from './views/DataView.vue'
 import TodosView from './views/TodosView.vue'
 import SearchView from './views/SearchView.vue'
+import TagsView from './views/TagsView.vue'
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -28,6 +29,7 @@ const router = createRouter({
     { path: '/data', name: 'data', component: DataView, meta: { title: '导入与备份' } },
     { path: '/todos', name: 'todos', component: TodosView, meta: { title: '待办' } },
     { path: '/search', name: 'search', component: SearchView, meta: { title: '搜索' } },
+    { path: '/tags', name: 'tags', component: TagsView, meta: { title: '标签' } },
     { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
 })

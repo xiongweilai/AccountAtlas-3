@@ -312,6 +312,59 @@ export async function listAllEmails(): Promise<EmailRow[]> {
   return listEmails()
 }
 
+/* ---------------- 标签 ---------------- */
+
+export interface TagRow {
+  id: string
+  name: string
+  color: string
+}
+
+export async function listTags(): Promise<TagRow[]> {
+  const res = await supabase.from('tags').select('id,name,color').order('created_at')
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as TagRow[]
+}
+
+export async function createTag(name: string, color = 'blue'): Promise<TagRow> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const t = now()
+  const res = await supabase.from('tags').insert({ user_id: userId, name: name.trim(), color, created_at: t, updated_at: t }).select('id,name,color').single()
+  if (res.error) throw new Error(res.error.message)
+  return res.data as TagRow
+}
+
+export async function deleteTag(id: string): Promise<void> {
+  const res = await supabase.from('tags').delete().eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+export interface TagLinkRow {
+  id: string
+  tag_id: string
+}
+
+export async function listTagLinks(targetType: 'account' | 'software' | 'email', targetId: string): Promise<TagLinkRow[]> {
+  const res = await supabase.from('tag_links').select('id,tag_id').eq('target_type', targetType).eq('target_id', targetId)
+  if (res.error) throw new Error(res.error.message)
+  return (res.data ?? []) as TagLinkRow[]
+}
+
+export async function linkTag(tagId: string, targetType: 'account' | 'software' | 'email', targetId: string): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const res = await supabase.from('tag_links').insert({ user_id: userId, tag_id: tagId, target_type: targetType, target_id: targetId })
+  if (res.error) throw new Error(res.error.message)
+}
+
+export async function unlinkTag(linkId: string): Promise<void> {
+  const res = await supabase.from('tag_links').delete().eq('id', linkId)
+  if (res.error) throw new Error(res.error.message)
+}
+
 /* ---------------- 关系：账号 ↔ 邮箱 ---------------- */
 
 export type RelationType = 'login_email' | 'bound_email' | 'notification_email' | 'billing_email' | 'recovery_email'

@@ -1,6 +1,19 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { autoMap, exportBackup, listBatches, parseWorkbook, runImport, undoBatch, type BatchRow, type ColumnMapping, type ParsedSheet } from '../lib/data'
+import {
+  autoMap,
+  exportBackup,
+  listBatches,
+  parseWorkbook,
+  readBackupFile,
+  restoreBackup,
+  runImport,
+  undoBatch,
+  type BackupPreview,
+  type BatchRow,
+  type ColumnMapping,
+  type ParsedSheet
+} from '../lib/data'
 
 const exportBusy = ref(false)
 const snack = ref({ show: false, text: '' })
@@ -11,6 +24,12 @@ const importBusy = ref(false)
 const result = ref<{ inserted: number; skipped: number } | null>(null)
 const batches = ref<BatchRow[]>([])
 const error = ref('')
+
+const backupInput = ref<HTMLInputElement | null>(null)
+const backupPreview = ref<BackupPreview | null>(null)
+const backupBusy = ref(false)
+const backupResult = ref<{ inserted: number; skipped: number } | null>(null)
+const backupError = ref('')
 
 const fields: { key: keyof ColumnMapping; label: string }[] = [
   { key: 'email', label: '邮箱列' },
@@ -94,6 +113,39 @@ async function undo(batch: BatchRow) {
   }
 }
 
+function pickBackup() {
+  backupInput.value?.click()
+}
+
+async function onBackupFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  backupError.value = ''
+  backupResult.value = null
+  try {
+    backupPreview.value = await readBackupFile(file)
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : '读取失败'
+  }
+}
+
+async function doRestore() {
+  if (!backupPreview.value) return
+  backupError.value = ''
+  backupBusy.value = true
+  try {
+    backupResult.value = await restoreBackup(backupPreview.value)
+    backupPreview.value = null
+    notify(`恢复完成：新增 ${backupResult.value.inserted}，跳过 ${backupResult.value.skipped}`)
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : '恢复失败'
+  } finally {
+    backupBusy.value = false
+  }
+}
+
 onMounted(loadBatches)
 </script>
 
@@ -167,6 +219,36 @@ onMounted(loadBatches)
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
       <v-alert v-if="result" type="success" variant="tonal" density="compact" class="mt-3">
         已新增 {{ result.inserted }} 条，跳过重复 {{ result.skipped }} 条
+      </v-alert>
+    </v-card>
+
+    <v-card class="pa-5 mb-4">
+      <div class="d-flex align-center">
+        <v-icon icon="mdi-cached" size="20" class="me-2" style="color: #6e6e73" />
+        <span class="text-body-1 font-weight-bold flex-grow-1">从备份恢复</span>
+        <v-btn color="primary" variant="tonal" @click="pickBackup">选择备份</v-btn>
+      </div>
+      <v-divider class="my-3" />
+      <input ref="backupInput" type="file" accept=".json" style="display: none" @change="onBackupFile" />
+      <div v-if="!backupPreview" class="aa-subtitle">
+        选择之前导出的 JSON。恢复会保留原有结构、跳过重复项，保险库密文原样带回（仍需原口令解锁）。
+      </div>
+      <template v-else>
+        <div class="d-flex flex-wrap" style="gap: 8px">
+          <v-chip size="small" class="aa-chip">软件 {{ backupPreview.counts.software }}</v-chip>
+          <v-chip size="small" class="aa-chip">账号 {{ backupPreview.counts.accounts }}</v-chip>
+          <v-chip size="small" class="aa-chip">邮箱 {{ backupPreview.counts.emails }}</v-chip>
+          <v-chip size="small" class="aa-chip">关系 {{ backupPreview.counts.relations }}</v-chip>
+          <v-chip size="small" class="aa-chip">密文 {{ backupPreview.counts.secrets }}</v-chip>
+        </div>
+        <div class="d-flex mt-3" style="gap: 8px">
+          <v-btn variant="text" @click="backupPreview = null">取消</v-btn>
+          <v-btn color="primary" :loading="backupBusy" @click="doRestore">确认恢复</v-btn>
+        </div>
+      </template>
+      <v-alert v-if="backupError" type="error" variant="tonal" density="compact" class="mt-3">{{ backupError }}</v-alert>
+      <v-alert v-if="backupResult" type="success" variant="tonal" density="compact" class="mt-3">
+        已新增 {{ backupResult.inserted }} 条，跳过 {{ backupResult.skipped }} 条
       </v-alert>
     </v-card>
 

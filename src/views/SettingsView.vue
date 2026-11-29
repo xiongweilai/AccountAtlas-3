@@ -32,6 +32,19 @@ async function signOut() {
       </v-card-actions>
     </v-card>
 
+    <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">数据</p>
+    <v-card class="mb-5">
+      <v-list>
+        <v-list-item prepend-icon="mdi-database-arrow-down-outline" title="导入与备份" subtitle="表格导入、导出与从备份恢复" @click="router.push('/data')" />
+        <v-divider class="ms-16" />
+        <v-list-item prepend-icon="mdi-clipboard-text-outline" title="待办" subtitle="该补的、该验证的" @click="router.push('/todos')" />
+        <v-divider class="ms-16" />
+        <v-list-item prepend-icon="mdi-link-variant" title="关联中心" subtitle="登录 / 绑定 / 恢复关系" @click="router.push('/relations')" />
+        <v-divider class="ms-16" />
+        <v-list-item prepend-icon="mdi-circle" title="标签" subtitle="按自己的习惯分类" @click="router.push('/tags')" />
+      </v-list>
+    </v-card>
+
     <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">安全</p>
     <v-card class="mb-5">
       <div class="aa-empty">

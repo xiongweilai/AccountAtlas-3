@@ -12,13 +12,19 @@ import {
   linkAccountEmail,
   listAccountEmails,
   listEmails,
+  listTagLinks,
+  listTags,
+  linkTag,
+  unlinkTag,
   unlinkRelation,
   updateAccount,
   type AccountEmailLink,
   type AccountRow,
   type EmailRow,
   type RelationType,
-  type SoftwareRow
+  type SoftwareRow,
+  type TagLinkRow,
+  type TagRow
 } from '../lib/api'
 
 const route = useRoute()
@@ -33,6 +39,10 @@ const linkDialog = ref(false)
 const linkBusy = ref(false)
 const linkError = ref('')
 const linkForm = ref({ emailId: '', type: 'login_email' as RelationType })
+const tags = ref<TagRow[]>([])
+const tagLinks = ref<TagLinkRow[]>([])
+const tagDialog = ref(false)
+const selectedTag = ref('')
 const loading = ref(true)
 const dialog = ref(false)
 const busy = ref(false)
@@ -57,6 +67,8 @@ async function load() {
     if (account.value) software.value = await getSoftware(account.value.software_id)
     links.value = await listAccountEmails(id)
     emails.value = await listEmails()
+    tags.value = await listTags()
+    tagLinks.value = await listTagLinks('account', id)
   } catch (e) {
     show(e)
   } finally {
@@ -127,6 +139,35 @@ async function submitLink() {
 async function removeLink(relationId: string) {
   try {
     await unlinkRelation(relationId)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+function tagName(tagId: string) {
+  return tags.value.find((t) => t.id === tagId)?.name ?? '标签'
+}
+
+function openTag() {
+  selectedTag.value = tags.value.find((t) => !tagLinks.value.some((l) => l.tag_id === t.id))?.id ?? ''
+  tagDialog.value = true
+}
+
+async function addTag() {
+  if (!selectedTag.value) return
+  try {
+    await linkTag(selectedTag.value, 'account', id)
+    tagDialog.value = false
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+async function removeTag(linkId: string) {
+  try {
+    await unlinkTag(linkId)
     await load()
   } catch (e) {
     show(e)
@@ -241,6 +282,20 @@ onMounted(load)
         </div>
       </v-card>
 
+      <v-card class="pa-4 mb-4">
+        <div class="d-flex align-center mb-2">
+          <v-icon icon="mdi-circle" size="14" color="#0D9488" class="me-2" />
+          <span class="text-body-1 font-weight-bold">标签</span>
+          <v-spacer />
+          <v-btn variant="text" size="small" color="primary" @click="openTag">添加</v-btn>
+        </div>
+        <v-divider class="mb-3" />
+        <div v-if="tagLinks.length" class="d-flex flex-wrap" style="gap: 8px">
+          <v-chip v-for="l in tagLinks" :key="l.id" closable class="aa-chip" @click:close="removeTag(l.id)">{{ tagName(l.tag_id) }}</v-chip>
+        </div>
+        <div v-else class="aa-subtitle">{{ tags.length ? '还没有标签' : '还没有标签，先到 设置 → 标签 建一个' }}</div>
+      </v-card>
+
       <AccountSecrets :owner-id="id" class="mb-4" />
 
       <v-card class="pa-4">
@@ -302,6 +357,21 @@ onMounted(load)
           <v-spacer />
           <v-btn variant="text" @click="linkDialog = false">取消</v-btn>
           <v-btn color="primary" :loading="linkBusy" @click="submitLink">建立关联</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="tagDialog" persistent max-width="420">
+      <v-card>
+        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加标签</v-card-title>
+        <v-card-text class="px-5">
+          <v-select v-model="selectedTag" label="标签" :items="tags.map((t) => ({ title: t.name, value: t.id }))" />
+          <div v-if="!tags.length" class="aa-subtitle">还没有标签，先去 设置 → 标签 创建。</div>
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="tagDialog = false">取消</v-btn>
+          <v-btn color="primary" :disabled="!selectedTag" @click="addTag">添加</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
