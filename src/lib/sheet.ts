@@ -77,7 +77,7 @@ function decodeText(buf: ArrayBuffer): string {
 }
 
 /** 极简 CSV/TSV 解析：支持双引号包裹、引号转义、CRLF */
-export function parseDelimited(text: string): string[][] {
+function parseDelimited(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, '')
   const delimiter = clean.split('\n')[0]?.includes('\t') ? '\t' : ','
   const rows: string[][] = []

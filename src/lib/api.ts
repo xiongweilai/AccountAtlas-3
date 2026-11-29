@@ -167,28 +167,6 @@ export async function deleteSoftware(id: string): Promise<void> {
 
 /* ---------------- 统计 ---------------- */
 
-export interface Counts {
-  emails: number
-  software: number
-  accounts: number
-  /** 未完成登记的账号数（register_status != completed） */
-  incomplete: number
-}
-
-export async function loadCounts(): Promise<Counts> {
-  const [e, s, a, i] = await Promise.all([
-    supabase.from('emails').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-    supabase.from('software').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-    supabase.from('accounts').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-    supabase
-      .from('accounts')
-      .select('id', { count: 'exact', head: true })
-      .is('deleted_at', null)
-      .neq('register_status', 'completed')
-  ])
-  return { emails: e.count ?? 0, software: s.count ?? 0, accounts: a.count ?? 0, incomplete: i.count ?? 0 }
-}
-
 /* ---------------- 账号 ---------------- */
 
 export type RegisterStatus = 'not_planned' | 'pending' | 'in_progress' | 'created' | 'completed'

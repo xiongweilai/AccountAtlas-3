@@ -41,12 +41,13 @@ npm run test:totp   # TOTP / 二维码：9/9
 npm run test:sheet  # 表格解析与列映射：10/10
 npm run test:schema # 迁移 ↔ 线上库结构核对：45/45
 npm run test:contrast # 设计令牌 WCAG AA 对比度：26/26
+npm run test:deadcode # 死代码与孤立路由：4/4
 npm run test:e2e    # 真实 Supabase 数据面： 33/33（含 RLS 隔离断言）
 npm run test:deploy # 可部署性：28/28（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
 npm run test:ui     # 无头 Chrome 渲染/交互/表单/保险库/链路/导入/备份往返/级联删除/回收站/PWA：266/266，需先 npm run serve
 npm run test:a11y   # 无头 Chrome 无障碍审计（名称/标题/键盘）：66/66，需先 npm run serve
 npm run test:docs   # 文档与实际的数字核对：23/23
-npm run test:all    # icons + totp + sheet + schema + contrast + e2e
+npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e
 ```
 
 `test:e2e` 需要可用的 `.env`，会真实注册/登录两个固定测试账号并写库，结束时清理业务行。结果写入 `tests/e2e-last-run.json`。

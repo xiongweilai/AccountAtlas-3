@@ -49,6 +49,7 @@
 | — | **点击目标尺寸达标**（WCAG 2.2 AA 2.5.8 ≥24×24）：实测发现关联中心「列表/关系图」切换按钮只有 20×36，已加最小宽度兜底；6 个页面全部达标 | `npm run test:ui` 第 24 节 | 已修复 |
 | — | **滑动不误触点击**（横向/纵向滑过可点行都不进入详情；对照组证明干净点击确实能进，负向测试不是空的） | `npm run test:ui` 第 25 节 | 已验证 |
 | — | **模板注册引导可用**（此前模板的 `prerequisites` / `registration_steps` / `security_guidance` 只存在库里，界面完全看不到——「注册引导」是死数据。现在选中模板即在弹窗展示引导，创建时记录 `template_id`，详情页持续可见；`toLines()` 兼容数组/字符串两种历史形态） | `npm run test:ui` 第 26 节（8 条） | 已修复 |
+| — | **死代码守卫**（`loadCounts()` 与 `Counts` 接口自始无人调用，首页一直用已取到的列表自己算——已删除；`parseDelimited` 改为内部函数。守卫会找出"导出但无人引用"和"注册但无入口"，已实测插入假导出会变红） | `npm run test:deadcode` → 4/4 | 已实现 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -61,12 +62,13 @@ npm run test:totp   # 9/9
 npm run test:sheet  # 10/10
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
+npm run test:deadcode # 4/4，无"无人引用的导出"与"无入口的路由"
 npm run test:e2e    # 33/33，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 28/28，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
 npm run test:ui     # 266/266，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 23/23，文档里的测试计数与体积数字必须等于实际（防文档失真）
-npm run test:all    # icons + totp + sheet + schema + contrast + e2e（不含 ui/a11y，它们需要浏览器与服务）
+npm run test:all    # icons + totp + sheet + schema + contrast + deadcode + e2e（不含 ui/a11y，它们需要浏览器与服务）
 ```
 
 `test:e2e` 走的是与 App 完全相同的链路（GoTrue 注册/登录 + PostgREST + RLS），断言覆盖：
