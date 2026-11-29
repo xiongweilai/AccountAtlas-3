@@ -22,6 +22,7 @@
     "test:docs": "node tests/docs-consistency.mjs",
     "test:degraded": "node tests/login-degraded.mjs",
     "verify": "node scripts/verify.mjs",
+    "audit:mutation": "node scripts/mutation-check.mjs .",
     "test:deploy": "node tests/deploy-check.mjs",
     "test:all": "npm run test:icons && npm run test:totp && npm run test:sheet && npm run test:schema && npm run test:contrast && npm run test:deadcode && npm run test:e2e"
   },

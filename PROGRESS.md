@@ -14,7 +14,7 @@
 | P1c | 软件详情、账号详情、账号 CRUD、注册/使用状态 | e2e §3（accounts 全字段往返，含 `login_method`） | 可用 |
 | P1d | 账号-邮箱关系 CRUD（登录/绑定/通知/账单/恢复） | e2e §3 §4（relations 往返 + 联查） | 可用 |
 | P2 | 保险库：Argon2id 派生、AES-256-GCM、恢复密钥、自动锁定、密文条目 | 代码审查（`src/lib/crypto.ts`、`vault.ts`）；e2e §3（`vault_configs`/`vault_items` 往返） | 可用 |
-| P2.5 | 密码入库、TOTP 实时验证码（扫码/图片/手输） | `npm run test:totp` → 9/9（RFC 6238 向量 + 二维码解码） | 可用 |
+| P2.5 | 密码入库、TOTP 实时验证码（扫码/图片/手输） | `npm run test:totp` → 15/15（RFC 6238 向量 + 二维码解码） | 可用 |
 | P3 | 官方模板库、注册引导、待办派生、待办中心、全局搜索 | 模板库 14 条 + 注册引导 + 内容守卫；交互有自动化用例 | 可用，已自动化 |
 | P4 | 导入（XLSX/XLS/CSV/JSON/TXT）、列映射、去重、批次整批撤销、导出 JSON | `npm run test:sheet` → 10/10；e2e §3（`import_batches` 往返） | 可用 |
 | P4.5 | 从备份恢复、首页/设置入口补全、标签 | e2e §3（`tags`/`tag_links` 往返） | 可用 |
@@ -53,6 +53,7 @@
 | — | **新用户首次使用链路**（注册全新账号 → 首页空态有 6 个入口不是空白页 → 软件空态有添加按钮 → 建软件/邮箱/账号 → 首页计数联动 1/1/1 并派生 3 项待办；顺带确认"建完账号自动进详情"是产品有意行为） | `npm run test:ui` 第 27 节（17 条） | 已验证 |
 | — | **登录失败提示可读**（实测发现中文界面弹出英文 `Invalid login credentials`；已把常见 GoTrue 报错纳入 `friendlyError()` 映射。新增 `test:degraded`：它**不要求后端可用**，故障期照样能验证"用户看到什么"） | `npm run test:degraded` → 8/8 | 已修复 |
 | — | **清除恒真断言**（反审发现 8 条 `check(..., true)` 永远为真却计入总数，等于往覆盖率里掺水；已分别换成真实校验——视口尺寸、四张表清理结果、软件行是否真被删除。另把 `!x.ok \|\| rows===0` 这种"失败也算通过"的条件收紧为 `status ∈ {401,403} \|\| rows===0`） | `npm run test:deadcode` 新增 2 条静态守卫，实测插入假断言会变红 | 已修复 |
+| — | **变异检查（断言有效性抽检）**：故意破坏实现，确认对应套件变红。首轮 3/4 检出——TOTP 默认 `period` 改成 60 竟然全绿，暴露出"otpauth 未写参数时的默认值"从未被测过。补齐 6 条断言后 4/4 检出。 | `npm run audit:mutation`（发布前可选，会临时改动源码再还原） | 已实现 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -83,7 +84,7 @@ npm run verify -- --twice   # 连跑两遍，逐条比对 10 个套件的断言�
 npm run typecheck   # tsc --noEmit，0 错误
 npm run build       # vite build，通过
 npm run test:icons  # 61 个图标全部已登记（防"?"图标回归）
-npm run test:totp   # 9/9
+npm run test:totp   # 15/15
 npm run test:sheet  # 10/10
 npm run test:schema # 45/45，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）

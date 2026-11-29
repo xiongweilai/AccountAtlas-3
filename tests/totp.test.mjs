@@ -37,6 +37,27 @@ check('otpauth 解析 issuer', parsed?.issuer === 'GitHub', parsed?.issuer ?? 'n
 check('otpauth 解析 account', parsed?.account === 'alice@example.com', parsed?.account ?? 'null')
 check('otpauth 拒绝非法链接', parseOtpauth('https://example.com') === null)
 
+// 默认参数：链接里没写 period/digits/algorithm 时，必须按 RFC 默认值
+// （period=30、digits=6、SHA1）。这些默认值直接决定验证码是否正确——
+// 之前没有任何断言覆盖，变异检查把默认 period 改成 60 也测不出来。
+const bare = parseOtpauth('otpauth://totp/Example:bob%40example.com?secret=JBSWY3DPEHPK3PXP')
+check('otpauth 默认 period = 30', bare?.period === 30, String(bare?.period))
+check('otpauth 默认 digits = 6', bare?.digits === 6, String(bare?.digits))
+check('otpauth 默认 algorithm = SHA1', bare?.algorithm === 'SHA1', String(bare?.algorithm))
+
+// 默认值必须真的进入计算：同一 secret 在 T=59s，period 30 与 60 的计数器不同，
+// 生成的 6 位码也应当不同（若默认值失效，这条会挂）
+if (bare) {
+  const atDefault = await totpCode(bare, 59_000)
+  const atShort = await totpCode({ ...bare, period: 15 }, 59_000)
+  check('默认 period 参与计算（与 period=15 结果不同）', atDefault.code !== atShort.code, `${atDefault.code} vs ${atShort.code}`)
+}
+
+// 显式 period 必须被尊重
+const explicit = parseOtpauth('otpauth://totp/Example:bob%40example.com?secret=JBSWY3DPEHPK3PXP&period=60&digits=8')
+check('otpauth 显式 period = 60', explicit?.period === 60, String(explicit?.period))
+check('otpauth 显式 digits = 8', explicit?.digits === 8, String(explicit?.digits))
+
 // 二维码矩阵解码（不依赖图片文件：直接构造 RGBA）
 const qrUri = 'otpauth://totp/Cloudflare:bob%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare'
 const decoded = decodeQrMatrix(qrUri)

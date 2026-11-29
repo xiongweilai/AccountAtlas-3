@@ -45,7 +45,7 @@ npm run verify
 npm run typecheck     # tsc --noEmit，0 错误
 npm run build         # vite build（路由级分块，体积详见 PROGRESS 的体积表）
 npm run test:icons    # 图标登记守卫：61 个图标全部已登记
-npm run test:totp     # TOTP / 二维码：9/9
+npm run test:totp     # TOTP / 二维码 / 默认参数：15/15
 npm run test:sheet    # 表格解析与列映射：10/10
 npm run test:schema   # 迁移 ↔ 线上库结构核对：45/45
 npm run test:contrast # 设计令牌 WCAG AA 对比度：26/26
