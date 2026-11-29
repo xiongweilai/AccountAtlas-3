@@ -1811,7 +1811,18 @@ async function main() {
     return { ok: true, title: (el.innerText || '').trim() }
   })()`)
   check('选中一个模板', Boolean(pickTpl?.ok), pickTpl?.ok ? pickTpl.title : JSON.stringify(pickTpl))
-  await sleep(700)
+  // 合成点击不会走 Vuetify 的"选完自动收起"路径，这里显式收起浮层，
+  // 否则后续点保存会被浮层遮挡吞掉（这是测试手法问题，不是产品缺陷）
+  // 注意：添加弹窗本身也是一个 v-overlay，所以"只剩 1 个"才是正确状态
+  for (let i = 0; i < 10; i++) {
+    const openOverlays = await evaluate(`document.querySelectorAll('.v-overlay--active').length`)
+    if (openOverlays <= 1) break
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+    await sleep(300)
+  }
+  check('模板下拉浮层已收起（只剩弹窗本身）', (await evaluate(`document.querySelectorAll('.v-overlay--active').length`)) === 1)
+  await sleep(500)
 
   const guide = await evaluate(`(() => {
     const card = document.querySelector('[data-testid="template-guide"]')
@@ -1859,6 +1870,120 @@ async function main() {
     await rest('DELETE', `software?id=eq.${tplRow.id}`, { token })
   }
   check('模板测试数据已清理', true)
+
+  /* 27. 新用户首次使用：从零开始，链路不能断 */
+  console.log('\n27. 新用户首次使用')
+  const freshEmail = `atlas-firstrun-${Date.now()}@example.com`
+  const freshPw = 'FirstRun!2026'
+  const freshUp = await (
+    await fetch(`${BASE}/auth/v1/signup`, {
+      method: 'POST',
+      headers: { apikey: ANON, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: freshEmail, password: freshPw })
+    })
+  ).json()
+  check('注册一个全新用户', Boolean(freshUp.access_token), freshEmail)
+
+  if (freshUp.access_token) {
+    const freshPayload = {
+      access_token: freshUp.access_token,
+      refresh_token: freshUp.refresh_token,
+      expires_at: Math.floor(Date.now() / 1000) + (freshUp.expires_in ?? 3600),
+      expires_in: freshUp.expires_in,
+      token_type: 'bearer',
+      user: freshUp.user
+    }
+    await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(JSON.stringify(freshPayload))})`)
+    await cdp.send('Page.navigate', { url: APP }, session)
+    await sleep(2600)
+
+    const home0 = await evaluate(`(() => {
+      const nums = [...document.querySelectorAll('.aa-big-number')].map((e) => (e.innerText || '').trim())
+      const cards = document.querySelectorAll('.aa-grid-card').length
+      return { nums, cards, text: (document.body.innerText || '').slice(0, 200) }
+    })()`)
+    check('新用户首页计数全为 0', home0.nums.every((n) => n === '0'), JSON.stringify(home0.nums))
+    check('新用户首页有可去的入口（不是空白页）', home0.cards >= 4, `${home0.cards} 个入口卡片`)
+    check('新用户空态截图已保存', Boolean(await shot('firstrun-home-empty')))
+
+    // 空态不给死路：软件页要有明确的添加入口
+    await goto('#/software')
+    await sleep(1000)
+    const swEmpty = await evaluate(`(() => {
+      const t = document.body.innerText || ''
+      return { empty: t.includes('还没有登记软件'), cta: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').includes('添加软件')) }
+    })()`)
+    check('软件页空态有文案', swEmpty.empty)
+    check('软件页空态有添加入口', swEmpty.cta)
+
+    check('新用户创建软件', await clickTestId('software-add'))
+    await sleep(600)
+    await setField('software-name', '首次使用测试软件')
+    check('保存软件', await clickTestId('software-save'))
+    await sleep(2500)
+
+    const freshToken = freshUp.access_token
+    const fSw = await rest('GET', `software?select=id&name=eq.${encodeURIComponent('首次使用测试软件')}`, { token: freshToken })
+    const fSwId = Array.isArray(fSw.data) ? fSw.data[0]?.id : null
+    check('软件已落库', Boolean(fSwId), String(fSwId).slice(0, 8))
+
+    // 邮箱
+    await goto('#/emails')
+    await sleep(900)
+    check('新用户创建邮箱', await clickTestId('email-add'))
+    await sleep(600)
+    await setField('email-address', 'firstrun@example.com')
+    check('保存邮箱', await clickTestId('email-save'))
+    await sleep(2200)
+
+    // 账号（从软件详情进入，顺便验证详情页可直达）
+    if (fSwId) {
+      await goto(`#/software/${fSwId}`)
+      await sleep(1400)
+      check('新用户创建账号', await clickTestId('account-add'))
+      await sleep(700)
+      await setField('account-nickname', '首个账号')
+      check('保存账号', await clickTestId('account-save'))
+      // 产品行为：建完账号会直接跳到账号详情继续补资料，等它跳完再走
+      let jumped = false
+      for (let i = 0; i < 25; i++) {
+        await sleep(300)
+        if (String(await evaluate('location.hash')).includes('/accounts/')) {
+          jumped = true
+          break
+        }
+      }
+      check('建完账号自动进入详情（便于继续补资料）', jumped, String(await evaluate('location.hash')))
+    }
+
+    await goto('#/')
+    let home1 = { nums: [], hasTodo: false, todoText: '' }
+    for (let i = 0; i < 25; i++) {
+      await sleep(400)
+      home1 = await evaluate(`(() => {
+        const nums = [...document.querySelectorAll('.aa-big-number')].map((e) => (e.innerText || '').trim())
+        const t = document.body.innerText || ''
+        return { nums, hasTodo: /\\d+ 项待处理/.test(t), todoText: (t.match(/\\d+ 项待处理/) || [''])[0] }
+      })()`)
+      if (home1.nums.length >= 3) break
+    }
+    check('建完数据后首页计数联动', home1.nums[0] === '1' && home1.nums[1] === '1', JSON.stringify(home1.nums))
+    check('首页派生出待办（有下一步指引）', home1.hasTodo, home1.todoText)
+    check('新用户走完后截图已保存', Boolean(await shot('firstrun-home-filled')))
+
+    // 清理新用户产生的数据
+    for (const q of ['accounts?user_id=not.is.null', 'emails?user_id=not.is.null', 'software?user_id=not.is.null']) {
+      await rest('DELETE', q, { token: freshToken })
+    }
+    const leftSw = await rest('GET', 'software?select=id', { token: freshToken })
+    check('新用户数据已清理', Array.isArray(leftSw.data) && leftSw.data.length === 0, `rows=${leftSw.data?.length ?? '?'}`)
+
+    // 换回主测试账号
+    await evaluate(`localStorage.setItem(${JSON.stringify(storageKey)}, ${JSON.stringify(JSON.stringify(payload))})`)
+    await cdp.send('Page.navigate', { url: APP }, session)
+    await sleep(2200)
+    check('已恢复主测试账号会话', await waitForText('首页', 15_000))
+  }
 }
 
 /* ---------------- 收尾 ---------------- */
