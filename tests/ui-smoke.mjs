@@ -1717,6 +1717,79 @@ async function main() {
     targetSizes.push({ label, small })
     check(`${label} 点击目标均 ≥24×24`, small.length === 0, small.length ? small.slice(0, 5).join(' | ') : '全部达标')
   }
+
+  /* 25. 滑动不应误触发点击（手机上最常见的误操作来源） */
+  console.log('\n25. 滑动误触')
+  const swipeName = '滑动测试软件'
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(swipeName)}`, { token })
+  const swSwipe = (
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: swipeName, category: '', official_url: '', signup_url: '', intro: '', note: '',
+        tags: [], created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, session)
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, session)
+  await goto('#/software')
+  await sleep(1300)
+
+  const rowPoint = async () => {
+    await evaluate('window.scrollTo(0, 0)')
+    await sleep(200)
+    return evaluate(`(() => {
+      const row = [...document.querySelectorAll('.v-list-item')]
+        .find((e) => (e.innerText || '').includes(${JSON.stringify(swipeName)}))
+      if (!row) return null
+      const r = row.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+  }
+
+  const gesture = async (dx, dy) => {
+    const p = await rowPoint()
+    if (!p) return 'no-row'
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] }, session)
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send(
+        'Input.dispatchTouchEvent',
+        { type: 'touchMove', touchPoints: [{ x: p.x + (dx * i) / 6, y: p.y + (dy * i) / 6 }] },
+        session
+      )
+      await sleep(40)
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, session)
+    return 'ok'
+  }
+
+  const detailHash = /^#\/software\/[0-9a-f-]{8,}/
+
+  check('横向滑动手势已发出', (await gesture(-120, 0)) === 'ok')
+  await sleep(1000)
+  const hashH = String(await evaluate('location.hash'))
+  check('横向滑动不进入详情', hashH.startsWith('#/software') && !detailHash.test(hashH), hashH)
+
+  check('纵向滑动（滚动）手势已发出', (await gesture(0, -160)) === 'ok')
+  await sleep(1000)
+  const hashV = String(await evaluate('location.hash'))
+  check('纵向滑动不进入详情', hashV.startsWith('#/software') && !detailHash.test(hashV), hashV)
+
+  // 对照：干净的一次点击必须能进入详情，否则上面两条是空的
+  const p = await rowPoint()
+  if (p) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] }, session)
+    await sleep(70)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, session)
+  }
+  await sleep(1200)
+  const hashTap = String(await evaluate('location.hash'))
+  check('对照：干净点击能进入详情', detailHash.test(hashTap), hashTap)
+
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, session)
+  await rest('DELETE', `software?id=eq.${swSwipe.id}`, { token })
+  check('滑动测试数据已清理', true)
 }
 
 /* ---------------- 收尾 ---------------- */
