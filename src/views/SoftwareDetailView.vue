@@ -54,6 +54,9 @@ const convertError = ref('')
 const convertTask = ref<RegistrationTaskRow | null>(null)
 const convertForm = ref({ nickname: '', username: '', emailId: '', groupId: '' })
 
+/** 是否显示已归档账号（默认隐藏，任务书 §9.3） */
+const showArchived = ref(false)
+
 const groupOpen = ref(false)
 const groupBusy = ref(false)
 const groupName = ref('')
@@ -95,6 +98,11 @@ const form = ref({
 
 const completed = computed(() => accounts.value.filter((a) => a.register_status === 'completed').length)
 const incomplete = computed(() => accounts.value.length - completed.value)
+
+async function toggleArchived() {
+  showArchived.value = !showArchived.value
+  await load()
+}
 
 async function openNewTask() {
   taskForm.value = { nickname: '', username: '', emailId: '', note: '' }
@@ -241,7 +249,7 @@ async function load() {
     software.value = await getSoftware(id)
     // 从模板创建时，把当时的注册引导一并带回来展示（模板被删也不影响主流程）
     template.value = software.value?.template_id ? await getTemplate(software.value.template_id) : null
-    accounts.value = await listAccounts(id)
+    accounts.value = await listAccounts(id, { includeArchived: showArchived.value })
     groups.value = await listGroups(id).catch(() => [])
     softwareEmails.value = await listSoftwareEmails(id)
     tasks.value = await listRegistrationTasks(id).catch(() => [])
@@ -461,6 +469,15 @@ onMounted(load)
       <div class="d-flex align-center mb-2">
         <h2 class="aa-h2">我的账号</h2>
         <v-spacer />
+        <v-btn
+          size="small"
+          variant="text"
+          :color="showArchived ? 'primary' : 'default'"
+          :data-testid="'account-archived-toggle'"
+          @click="toggleArchived"
+        >
+          {{ showArchived ? '隐藏已归档' : '显示已归档' }}
+        </v-btn>
         <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-folder-plus-outline" data-testid="group-new" @click="openNewGroup">
           新建分组
         </v-btn>
@@ -506,7 +523,10 @@ onMounted(load)
                   <v-icon icon="mdi-account-outline" size="18" style="color: var(--aa-text-2)" />
                 </v-avatar>
               </template>
-              <v-list-item-title>{{ a.nickname }}</v-list-item-title>
+              <v-list-item-title class="d-flex align-center" style="gap: 6px">
+                {{ a.nickname }}
+                <v-chip v-if="a.archived_at" size="x-small" class="aa-chip" data-testid="account-archived-chip">已归档</v-chip>
+              </v-list-item-title>
               <v-list-item-subtitle>{{ a.username || '未填写用户标识' }}</v-list-item-subtitle>
               <template #append>
                 <v-chip

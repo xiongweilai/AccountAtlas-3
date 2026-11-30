@@ -225,14 +225,29 @@ export async function getSoftware(id: string): Promise<SoftwareRow | null> {
   return (res.data as SoftwareRow) ?? null
 }
 
-export async function listAccounts(softwareId: string): Promise<AccountRow[]> {
-  const res = await supabase
+export async function listAccounts(
+  softwareId: string,
+  opts: { includeArchived?: boolean } = {}
+): Promise<AccountRow[]> {
+  let q = supabase
     .from('accounts')
     .select('*')
     .eq('software_id', softwareId)
     .is('deleted_at', null)
-    .order('updated_at', { ascending: false })
+  // 归档账号默认从日常列表隐藏（任务书 §9.3）；搜索走 listAllAccounts 仍能看到
+  if (!opts.includeArchived) q = q.is('archived_at', null)
+  const res = await q.order('updated_at', { ascending: false })
   return unwrap(res) as AccountRow[]
+}
+
+/** 归档 / 恢复：只改归档标记，不动状态、关系、保险库（任务书 §9.2） */
+export async function archiveAccount(id: string, archived: boolean): Promise<void> {
+  const t = now()
+  const res = await supabase
+    .from('accounts')
+    .update({ archived_at: archived ? t : null, updated_at: t })
+    .eq('id', id)
+  if (res.error) throw new Error(res.error.message)
 }
 
 export async function getAccount(id: string): Promise<AccountRow | null> {

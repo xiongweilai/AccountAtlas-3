@@ -11,6 +11,7 @@ import {
   REGISTER_LABEL,
   RELATION_LABEL,
   addLoginMethod,
+  archiveAccount,
   deleteAccount,
   deleteLoginMethod,
   getAccount,
@@ -104,6 +105,17 @@ async function load() {
 
 function show(e: unknown) {
   snack.value = { show: true, text: friendlyError(e, '操作失败') }
+}
+
+async function toggleArchive() {
+  if (!account.value) return
+  try {
+    await archiveAccount(id, !account.value.archived_at)
+    await load()
+    snack.value = { show: true, text: account.value?.archived_at ? '已恢复' : '已归档' }
+  } catch (e) {
+    show(e)
+  }
 }
 
 function openEdit() {
@@ -294,6 +306,15 @@ onMounted(load)
           <h2 class="aa-h2">账号身份</h2>
           <v-spacer />
           <v-btn variant="text" size="small" color="primary" @click="openEdit">编辑</v-btn>
+            <v-btn
+              variant="text"
+              size="small"
+              :color="account?.archived_at ? 'primary' : 'default'"
+              :data-testid="account?.archived_at ? 'account-unarchive' : 'account-archive'"
+              @click="toggleArchive"
+            >
+              {{ account?.archived_at ? '恢复' : '归档' }}
+            </v-btn>
         </div>
         <v-divider class="mb-1" />
         <div class="aa-kv">

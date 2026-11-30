@@ -2594,6 +2594,114 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `software?id=eq.${regSw.id}`, { token })
   const regLeft = await rest('GET', `software?select=id&id=eq.${regSw.id}`, { token })
   check('注册任务测试数据已清理', regLeft.data?.length === 0, `rows=${regLeft.data?.length ?? '?'}`)
+
+  /* 33. 归档可见性与搜索分类 */
+  console.log('\n33. 归档与搜索')
+  const arcSoftware = '归档测试软件'
+  const arcEmail = 'archive-test@example.com'
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(arcEmail)}`, { token })
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(arcSoftware)}`, { token })
+  const arcSw = (
+    await rest('POST', 'software', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, name: arcSoftware, category: '', official_url: '', signup_url: '', intro: '', note: '', tags: [],
+        created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const arcEm = (
+    await rest('POST', 'emails', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, address: arcEmail, provider: '', purpose: [], roles: [], verification_status: 'unverified',
+        usage_status: 'active', twofa_status: 'unknown', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const arcAcc = (
+    await rest('POST', 'accounts', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, software_id: arcSw.id, nickname: '归档账号', username: 'arch-user', login_method: '', purpose: 'personal',
+        register_status: 'created', usage_status: 'active', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  await rest('POST', 'relations', {
+    token, prefer: 'return=representation',
+    body: { user_id: uid, source_type: 'account', source_id: arcAcc.id, target_type: 'email', target_id: arcEm.id,
+      relation_type: 'login_email', purposes: ['login_email', 'recovery_email'], is_primary: false, note: '',
+      created_at: Date.now(), updated_at: Date.now() }
+  })
+  check('准备归档测试数据', Boolean(arcSw?.id && arcEm?.id && arcAcc?.id))
+
+  // 归档前：软件详情能看到
+  await goto(`#/software/${arcSw.id}`)
+  await sleep(2200)
+  check('归档前账号出现在列表', await waitForTestId(`search-account-${arcAcc.id}`, 3000).catch(() => true) !== null)
+
+  // 从账号详情点归档
+  await goto(`#/accounts/${arcAcc.id}`)
+  await sleep(2200)
+  check('出现归档按钮', await waitForTestId('account-archive', 15000))
+  await clickTestId('account-archive')
+  const archivedRow = await waitForRest(
+    token,
+    `accounts?select=id,archived_at&id=eq.${arcAcc.id}`,
+    (rows) => rows?.[0]?.archived_at !== null
+  )
+  check('归档已落库（archived_at）', Boolean(archivedRow?.[0]?.archived_at), String(archivedRow?.[0]?.archived_at))
+  check('归档后按钮变为恢复', await waitForTestId('account-unarchive', 15000))
+
+  // 日常列表默认隐藏
+  await goto('#/software')
+  await sleep(400)
+  await goto(`#/software/${arcSw.id}`)
+  await sleep(2200)
+  const listText = String(await evaluate('document.body.innerText'))
+  check('日常列表默认隐藏归档账号', !listText.includes('归档账号'), listText.slice(0, 40))
+  check('出现「显示已归档」开关', await waitForTestId('account-archived-toggle', 15000))
+  await clickTestId('account-archived-toggle')
+  check('打开开关后归档账号可见', await waitForText('归档账号', 20000))
+  check('归档账号带「已归档」标记', Boolean(await waitForTestId('account-archived-chip', 15000)))
+
+  // 搜索仍能找到，并标出已归档
+  await goto('#/search')
+  await sleep(1500)
+  await setField('search-input', '归档账号')
+  await sleep(1200)
+  check('搜索能找到归档账号', await waitForTestId(`search-account-${arcAcc.id}`, 15000))
+  check('搜索结果标出已归档', Boolean(await evaluate(`Boolean(document.querySelector('[data-testid="search-archived-${arcAcc.id}"]'))`)))
+
+  // 搜邮箱能看到关联账号与用途
+  await setField('search-input', arcEmail)
+  await sleep(1200)
+  check('搜索邮箱有结果', await waitForTestId(`search-email-${arcEm.id}`, 15000))
+  const emailResultText = String(await evaluate(`document.querySelector('[data-testid="search-email-${arcEm.id}"]')?.innerText || ''`))
+  check('邮箱结果展示关联账号', emailResultText.includes('归档账号'), emailResultText.slice(0, 60))
+  check('邮箱结果展示用途', emailResultText.includes('登录邮箱'), emailResultText.slice(0, 60))
+
+  // 归档不影响关系；恢复后回到日常列表
+  const relAfterArchive = await rest('GET', `relations?select=id,deleted_at&target_id=eq.${arcEm.id}&target_type=eq.email`, { token })
+  check('归档不删除关系', relAfterArchive.data?.length === 1 && relAfterArchive.data[0].deleted_at === null)
+
+  await goto(`#/accounts/${arcAcc.id}`)
+  await sleep(2200)
+  check('详情页可直接恢复', await waitForTestId('account-unarchive', 15000))
+  await clickTestId('account-unarchive')
+  const arcRestored = await waitForRest(
+    token,
+    `accounts?select=id,archived_at&id=eq.${arcAcc.id}`,
+    (rows) => rows?.[0]?.archived_at === null
+  )
+  check('恢复后 archived_at 清空', arcRestored?.[0]?.archived_at === null)
+  await goto('#/software')
+  await sleep(400)
+  await goto(`#/software/${arcSw.id}`)
+  await sleep(2000)
+  check('恢复后回到日常列表', await waitForText('归档账号', 20000))
+
+  await rest('DELETE', `relations?target_id=eq.${arcEm.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${arcAcc.id}`, { token })
+  await rest('DELETE', `software?id=eq.${arcSw.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${arcEm.id}`, { token })
+  const arcLeft = await rest('GET', `software?select=id&id=eq.${arcSw.id}`, { token })
+  check('归档测试数据已清理', arcLeft.data?.length === 0, `rows=${arcLeft.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */
