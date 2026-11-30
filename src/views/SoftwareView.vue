@@ -165,8 +165,9 @@ watch(
           <div class="aa-section-label">1. 从模板开始（可选）</div>
           <v-select
             :model-value="templateId"
-            label="选择模板"
+            label="搜索或选择模板"
             :items="templates.map((t) => ({ title: `${t.name} · ${t.category}`, value: t.id }))"
+            filterable
             hide-details="auto"
             data-testid="software-template"
             @update:model-value="applyTemplate"

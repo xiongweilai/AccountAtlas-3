@@ -455,7 +455,7 @@ async function main() {
   const tplRes = await rest('GET', 'software_templates?select=name,category,prerequisites,registration_steps,security_guidance,is_active', {})
   const tpls = Array.isArray(tplRes.data) ? tplRes.data : []
   check('模板库可读', tplRes.ok, `HTTP ${tplRes.status}`)
-  check('模板数量不少于 10 条（防被删空）', tpls.length >= 10, `${tpls.length} 条`)
+  check('模板数量不少于 50 条（防被删空）', tpls.length >= 50, `${tpls.length} 条`)
   check('每条模板都有名称与分类', tpls.every((t) => String(t.name || '').trim() && String(t.category || '').trim()), '')
 
   const asLines = (v) => (Array.isArray(v) ? v.filter(Boolean).length : typeof v === 'string' ? v.trim().length : 0)
