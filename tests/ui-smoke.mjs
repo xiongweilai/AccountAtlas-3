@@ -317,7 +317,13 @@ async function main() {
 
   /* 1. 会话 */
   console.log('\n1. 取得测试会话')
-  const tokenRes = await req('POST', '/auth/v1/token?grant_type=password', { body: IDENTITY })
+  let tokenRes = await req('POST', '/auth/v1/token?grant_type=password', { body: IDENTITY })
+  // 测试账号可能被清掉（例如清理线上测试数据时）：登录失败就补注册一次，
+  // 保证套件幂等，不依赖"账号一定还在"。
+  if (!tokenRes.ok) {
+    await req('POST', '/auth/v1/signup', { body: IDENTITY }).catch(() => null)
+    tokenRes = await req('POST', '/auth/v1/token?grant_type=password', { body: IDENTITY })
+  }
   if (!tokenRes.ok) throw new Error(`登录失败 HTTP ${tokenRes.status}: ${JSON.stringify(tokenRes.data)}`)
   const sess = tokenRes.data
   const token = sess.access_token
@@ -1951,16 +1957,28 @@ for (let i = 0; i < 30; i++) {
 
   /* 27. 新用户首次使用：从零开始，链路不能断 */
   console.log('\n27. 新用户首次使用')
-  const freshEmail = `atlas-firstrun-${Date.now()}@example.com`
+  // 固定测试账号（可重复使用）：以前每次运行都新建一个带时间戳的用户，
+  // 跑了几十轮就在线上库里堆了上百个测试用户。先登再注册，保持幂等。
+  const freshEmail = 'atlas-firstrun@example.com'
   const freshPw = 'FirstRun!2026'
-  const freshUp = await (
-    await fetch(`${BASE}/auth/v1/signup`, {
+  const signInFresh = await (
+    await fetch(`${BASE}/auth/v1/token?grant_type=password`, {
       method: 'POST',
       headers: { apikey: ANON, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: freshEmail, password: freshPw })
     })
   ).json()
-  check('注册一个全新用户', Boolean(freshUp.access_token), freshEmail)
+  let freshUp = signInFresh?.access_token ? signInFresh : null
+  if (!freshUp) {
+    freshUp = await (
+      await fetch(`${BASE}/auth/v1/signup`, {
+        method: 'POST',
+        headers: { apikey: ANON, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: freshEmail, password: freshPw })
+      })
+    ).json()
+  }
+  check('固定测试账号可用（幂等，不再新建用户）', Boolean(freshUp?.access_token), freshEmail)
 
   if (freshUp.access_token) {
     const freshPayload = {
