@@ -110,15 +110,18 @@ onMounted(load)
 
 <template>
   <div class="aa-page">
-    <header class="d-flex align-center mb-5">
-      <v-btn icon="mdi-chevron-left" variant="text" class="me-2" aria-label="返回" @click="router.back()" />
-      <div class="flex-grow-1">
-        <h1 class="text-h5 font-weight-bold mb-1" data-testid="email-detail-address">
-          {{ email?.address || '邮箱详情' }}
-        </h1>
-        <p class="aa-subtitle mb-0">绑定在 {{ boundSoftwareCount }} 个软件上 · 共 {{ links.length }} 个账号</p>
+    <header class="mb-5">
+      <div class="d-flex align-center mb-3">
+        <v-btn icon="mdi-chevron-left" variant="text" class="me-2" aria-label="返回" @click="router.back()" />
+        <div class="flex-grow-1" style="min-width: 0">
+          <h1 class="text-h6 font-weight-bold mb-1 text-truncate" data-testid="email-detail-address">
+            {{ email?.address || '邮箱详情' }}
+          </h1>
+          <p class="aa-subtitle mb-0">绑定在 {{ boundSoftwareCount }} 个软件上 · 共 {{ links.length }} 个账号</p>
+        </div>
       </div>
       <v-btn
+        block
         color="primary"
         variant="tonal"
         prepend-icon="mdi-link-variant"

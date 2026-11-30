@@ -132,7 +132,7 @@ npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcod
 | 按需 JS | 另 21 个异步 chunk，合计 753,344 B（最大的是 xlsx 429,433，其余均 < 160 kB） |
 | CSS | 368,775 B / 8 文件（主 342,424，另 7 个组件按需块） |
 | 字体 | Inter 400/500/600/700，8 文件 221,304 B |
-| `dist/` 合计 | 46 文件 / 1,955,014 B（1.86 MB） |
+| `dist/` 合计 | 46 文件 / 1,955,093 B（1.86 MB） |
 | 源码 | `src/` 39 文件（15 视图 + 2 组件 + 3 store + 13 lib），6,608 非空行 |
 
 优化历程：`@mdi/js` 按需 SVG path（模板仍写 `mdi-xxx`）→ `vite-plugin-vuetify` 按需注册组件 → 移除 `@mdi/font` 图标字体 → 路由级代码分割 → `xlsx` 动态导入。
