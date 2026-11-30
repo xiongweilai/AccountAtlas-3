@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVaultStore } from '../stores/vault'
@@ -333,49 +334,61 @@ onBeforeUnmount(() => {
       <v-btn block variant="outlined" prepend-icon="mdi-lock-outline" data-testid="vault-lock" @click="vault.lock()">立即锁定</v-btn>
     </template>
 
-    <v-dialog v-model="addOpen" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">新增密文</v-card-title>
-        <v-card-text class="px-5">
+    <AaSheet
+      v-model="addOpen"
+      title="新增密文"
+      subtitle="内容在浏览器里加密后才上云，密钥不会离开这台设备。"
+      submit-text="加密保存"
+      submit-test-id="vault-item-save"
+      :busy="busy"
+      @submit="addItem"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 类型</div>
           <v-select
             v-model="form.type"
-            label="类型"
             :items="Object.entries(VAULT_ITEM_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
             data-testid="vault-item-type"
           />
-          <v-text-field v-model="form.label" label="标题" placeholder="例如 GitHub 恢复码" data-testid="vault-item-label" />
-          <v-textarea v-model="form.content" label="内容" rows="4" spellcheck="false" data-testid="vault-item-content" />
-          <v-alert v-if="addError" type="error" variant="tonal" density="compact">{{ addError }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="addOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" data-testid="vault-item-save" @click="addItem">加密保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 标题</div>
+          <v-text-field v-model="form.label" label="例如：GitHub 恢复码" hide-details="auto" data-testid="vault-item-label" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">3. 内容</div>
+          <v-textarea v-model="form.content" label="粘贴密码 / 恢复码 / 密钥" rows="4" spellcheck="false" hide-details="auto" data-testid="vault-item-content" />
+        </div>
+      </div>
+      <v-alert v-if="addError" type="error" variant="tonal" density="compact" class="mt-3">{{ addError }}</v-alert>
+    </AaSheet>
 
-    <v-dialog v-model="changeOpen" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">修改安全口令</v-card-title>
-        <v-card-text class="px-5">
-          <v-text-field v-model="changeForm.old" label="当前口令" type="password" data-testid="vault-old-pass" />
-          <v-text-field v-model="changeForm.next" label="新口令（至少 8 位）" type="password" data-testid="vault-new-pass" />
-          <v-text-field
-            v-model="changeForm.confirm"
-            label="再输入一次"
-            type="password"
-            data-testid="vault-new-pass-confirm"
-          />
-          <v-alert v-if="changeError" type="error" variant="tonal" density="compact">{{ changeError }}</v-alert>
-          <div class="aa-subtitle mt-2">只重新包裹密钥，已加密的条目不会重写；恢复密钥仍然有效。</div>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="changeOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="changeBusy" data-testid="vault-change-save" @click="submitChange">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <AaSheet
+      v-model="changeOpen"
+      title="修改安全口令"
+      subtitle="只重新包裹密钥，已加密的条目不会重写；恢复密钥仍然有效。"
+      submit-text="保存新口令"
+      submit-test-id="vault-change-save"
+      :busy="changeBusy"
+      @submit="submitChange"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 当前口令 <span class="aa-req">*</span></div>
+          <v-text-field v-model="changeForm.old" label="当前口令" type="password" hide-details="auto" data-testid="vault-old-pass" />
+        </div>
+        <div>
+          <div class="aa-section-label">2. 新口令（至少 8 位）</div>
+          <v-text-field v-model="changeForm.next" label="新口令" type="password" hide-details="auto" data-testid="vault-new-pass" />
+        </div>
+        <div>
+          <div class="aa-section-label">再输入一次</div>
+          <v-text-field v-model="changeForm.confirm" label="确认新口令" type="password" hide-details="auto" data-testid="vault-new-pass-confirm" />
+        </div>
+      </div>
+      <v-alert v-if="changeError" type="error" variant="tonal" density="compact" class="mt-3">{{ changeError }}</v-alert>
+    </AaSheet>
   </div>
 </template>

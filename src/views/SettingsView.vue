@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { useRouter } from 'vue-router'
 import { hasConfig } from '../lib/supabase'
 import { useSessionStore } from '../stores/session'
@@ -169,40 +170,51 @@ async function signOut() {
       Account Atlas 3 · 17 张表全部启用行级权限（RLS），只有你能读写自己的数据；保险库内容在浏览器内加密后才上云。
     </v-alert>
 
-    <v-dialog v-model="pwOpen" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">修改登录密码</v-card-title>
-        <v-card-text class="px-5">
+    <AaSheet
+      v-model="pwOpen"
+      title="修改登录密码"
+      subtitle="这是进入 Atlas 的密码；保险库口令是另一套，需要在保险库页单独修改。"
+      submit-text="保存密码"
+      submit-test-id="password-save"
+      :busy="pwBusy"
+      @submit="submitPassword"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 当前密码 <span class="aa-req">*</span></div>
           <v-text-field
             v-model="pwForm.current"
             label="当前密码"
             type="password"
             autocomplete="current-password"
+            hide-details="auto"
             data-testid="password-current"
           />
+        </div>
+        <div>
+          <div class="aa-section-label">2. 新密码（至少 8 位）</div>
           <v-text-field
             v-model="pwForm.next"
-            label="新密码（至少 8 位）"
+            label="新密码"
             type="password"
             autocomplete="new-password"
+            hide-details="auto"
             data-testid="password-next"
           />
+        </div>
+        <div>
+          <div class="aa-section-label">再输入一次</div>
           <v-text-field
             v-model="pwForm.confirm"
-            label="再输入一次"
+            label="确认新密码"
             type="password"
             autocomplete="new-password"
+            hide-details="auto"
             data-testid="password-confirm"
           />
-          <v-alert v-if="pwError" type="error" variant="tonal" density="compact">{{ pwError }}</v-alert>
-          <div class="aa-subtitle mt-2">改的是登录 Supabase 的密码；保险库口令是另一套，需要在保险库里单独修改。</div>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="pwOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="pwBusy" data-testid="password-save" @click="submitPassword">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+      </div>
+      <v-alert v-if="pwError" type="error" variant="tonal" density="compact" class="mt-3">{{ pwError }}</v-alert>
+    </AaSheet>
   </div>
 </template>

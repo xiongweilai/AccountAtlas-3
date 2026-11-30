@@ -982,11 +982,14 @@ async function main() {
   const impAcc = await rest('GET', `accounts?select=id&nickname=like.${encodeURIComponent('导入账号*')}`, { token })
   check('导入的 2 个账号已落库', Array.isArray(impAcc.data) && impAcc.data.length === 2, `rows=${impAcc.data?.length ?? '?'}`)
 
-  check('批次列表出现该次导入', await waitForText('已新增', 10_000))
+  // 结果提示先出现、批次列表随后才刷新完：等撤销按钮真的出现再断言，
+  // 否则会抢在 loadBatches() 之前点击
+  check('批次列表出现该次导入', await waitForTestId('batch-undo', 25_000))
   check('导入结果截图已保存', Boolean(await shot('data-imported')))
 
   // 无头浏览器默认 dismiss confirm，撤销会被静默跳过；这里显式放行
   await evaluate(`window.confirm = () => true`)
+  await sleep(300)
   check('点撤销', await clickTestId('batch-undo'))
   check('批次被标记为已撤销', await waitForText('已撤销', 25_000))
 
@@ -1901,11 +1904,17 @@ for (let i = 0; i < 30; i++) {
 
   check('用模板保存', await clickTestId('software-save'))
   await sleep(2500)
-  const afterSave = await evaluate(`(() => {
-    const dialog = document.querySelector('.v-dialog')
-    const alerts = [...document.querySelectorAll('.v-alert')].map((a) => (a.innerText || '').trim()).filter(Boolean)
-    return { dialogOpen: Boolean(dialog), alerts: alerts.slice(0, 3) }
-  })()`)
+  // 抽屉有关闭动画：.v-dialog 在过渡期间仍在 DOM 里，等它真正消失再断言
+  let afterSave = { dialogOpen: true, alerts: [] }
+  for (let i = 0; i < 20; i++) {
+    await sleep(300)
+    afterSave = await evaluate(`(() => {
+      const dialog = document.querySelector('.v-dialog')
+      const alerts = [...document.querySelectorAll('.v-alert')].map((a) => (a.innerText || '').trim()).filter(Boolean)
+      return { dialogOpen: Boolean(dialog), alerts: alerts.slice(0, 3) }
+    })()`)
+    if (!afterSave.dialogOpen) break
+  }
   check('保存后弹窗已关闭且无错误', !afterSave.dialogOpen && afterSave.alerts.length === 0, JSON.stringify(afterSave))
   check('软件已出现在列表', await waitForText('个软件', 15_000))
 
@@ -2034,7 +2043,8 @@ for (let i = 0; i < 30; i++) {
         const t = document.body.innerText || ''
         return { nums, hasTodo: /\\d+ 项待处理/.test(t), todoText: (t.match(/\\d+ 项待处理/) || [''])[0] }
       })()`)
-      if (home1.nums.length >= 3) break
+      // 数字元素一开始就存在（值是 0），必须等计数真的联动到 1 才停
+      if (home1.nums[0] === '1' && home1.nums[1] === '1') break
     }
     check('建完数据后首页计数联动', home1.nums[0] === '1' && home1.nums[1] === '1', JSON.stringify(home1.nums))
     check('首页派生出待办（有下一步指引）', home1.hasTodo, home1.todoText)
@@ -2093,7 +2103,8 @@ for (let i = 0; i < 30; i++) {
   check('未绑定时给出空态引导', (await evaluate(`(document.body.innerText || '').includes('还没绑定任何软件')`)) === true)
 
   check('打开绑定弹窗', await clickTestId('email-bind-open'))
-  await sleep(700)
+  check('绑定抽屉里的软件下拉已就绪', await waitForTestId('email-bind-software'))
+  await sleep(400)
   check('打开软件下拉', await clickAt('[data-testid="email-bind-software"] input'))
   await sleep(600)
   const pickedSw = await evaluate(`(() => {

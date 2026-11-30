@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from './AaSheet.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVaultStore } from '../stores/vault'
@@ -249,26 +250,42 @@ onBeforeUnmount(() => {
     <div v-if="error" class="aa-subtitle mt-2" style="color: var(--aa-danger)">{{ error }}</div>
   </v-card>
 
-  <v-dialog v-model="addOpen" persistent max-width="460">
-    <v-card>
-      <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加安全资料</v-card-title>
-      <v-card-text class="px-5">
+  <AaSheet
+    v-model="addOpen"
+    title="添加安全资料"
+    subtitle="密码、验证码器、恢复码都加密后存在你自己的库里，只有你能解开。"
+    submit-text="加密保存"
+    :busy="busy"
+    @submit="save"
+  >
+    <div class="aa-form-grid">
+      <div class="aa-span-2">
+        <div class="aa-section-label">1. 类型</div>
         <v-select
           v-model="addType"
-          label="类型"
           :items="[
             { title: '密码', value: 'password' },
             { title: '验证码器（TOTP）', value: 'totp' },
             { title: '恢复码', value: 'recovery_code' }
           ]"
+          hide-details="auto"
         />
+      </div>
 
-        <template v-if="addType !== 'totp'">
-          <v-text-field v-model="label" label="标题" placeholder="例如 登录密码" />
-          <v-textarea v-model="value" label="内容" rows="3" spellcheck="false" />
-        </template>
+      <template v-if="addType !== 'totp'">
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 标题</div>
+          <v-text-field v-model="label" label="例如：登录密码" hide-details="auto" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">3. 内容</div>
+          <v-textarea v-model="value" label="粘贴密码 / 恢复码" rows="3" spellcheck="false" hide-details="auto" />
+        </div>
+      </template>
 
-        <template v-else>
+      <template v-else>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 录入方式</div>
           <v-tabs v-model="totpTab" grow density="compact" class="mb-3">
             <v-tab value="scan">扫码</v-tab>
             <v-tab value="image">图片</v-tab>
@@ -281,7 +298,7 @@ onBeforeUnmount(() => {
               <v-btn size="small" variant="tonal" @click="startScan">打开摄像头</v-btn>
               <v-btn size="small" variant="text" @click="stopScan">停止</v-btn>
             </div>
-            <div class="aa-subtitle mt-2">需要 HTTPS 或 localhost；手机上用 IP 访问时请改用「图片」。</div>
+            <p class="aa-field-hint">需要 HTTPS 或 localhost；手机上用 IP 访问时请改用「图片」。</p>
           </div>
 
           <div v-else-if="totpTab === 'image'">
@@ -289,25 +306,29 @@ onBeforeUnmount(() => {
             <v-btn variant="tonal" prepend-icon="mdi-plus" @click="pickImage">选择二维码图片</v-btn>
           </div>
 
-          <div v-else>
-            <v-text-field v-model="manual.issuer" label="平台" placeholder="GitHub" />
-            <v-text-field v-model="manual.account" label="账号" placeholder="you@example.com" />
-            <v-text-field v-model="manual.secret" label="密钥（Base32）" placeholder="JBSWY3DPEHPK3PXP" />
+          <div v-else class="aa-form-grid">
+            <div class="aa-span-2">
+              <v-text-field v-model="manual.issuer" label="平台" placeholder="GitHub" hide-details="auto" />
+            </div>
+            <div>
+              <v-text-field v-model="manual.account" label="账号" placeholder="you@example.com" hide-details="auto" />
+            </div>
+            <div>
+              <v-text-field v-model="manual.secret" label="密钥（Base32）" placeholder="JBSWY3DPEHPK3PXP" hide-details="auto" />
+            </div>
           </div>
 
           <v-alert v-if="qrParams" type="success" variant="tonal" density="compact" class="mt-2">
             已识别：{{ qrParams.issuer || '未命名' }} {{ qrParams.account }}
           </v-alert>
-        </template>
+        </div>
 
-        <v-text-field v-if="addType === 'totp'" v-model="label" label="标题（可选）" class="mt-3" />
-        <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
-      </v-card-text>
-      <v-card-actions class="px-5 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="closeDialog">取消</v-btn>
-        <v-btn color="primary" :loading="busy" @click="save">加密保存</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        <div class="aa-span-2">
+          <div class="aa-section-label">3. 标题（可选）</div>
+          <v-text-field v-model="label" label="例如：GitHub 两步验证" hide-details="auto" />
+        </div>
+      </template>
+    </div>
+    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+  </AaSheet>
 </template>

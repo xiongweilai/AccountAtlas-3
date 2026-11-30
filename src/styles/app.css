@@ -675,3 +675,30 @@ html[data-theme='dark'] body {
 :root[data-theme='dark'] .aa-empty-icon {
   background: var(--aa-surface-2);
 }
+
+/* 分段控件：表单内二选一的轻量切换（选择已有 / 新建） */
+.aa-seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--aa-surface-2);
+}
+.aa-seg-btn {
+  flex: 1 1 0;
+  height: 38px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--aa-text-2);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.aa-seg-btn.active {
+  background: var(--aa-surface);
+  color: var(--aa-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}

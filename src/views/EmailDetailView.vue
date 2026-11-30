@@ -7,6 +7,7 @@ import {
   USAGE_LABEL,
   VERIFICATION_LABEL,
   bindEmailToSoftware,
+  createSoftware,
   getEmail,
   listEmailAccounts,
   listSoftware,
@@ -43,6 +44,11 @@ const dialog = ref(false)
 const busy = ref(false)
 const form = ref({ softwareId: '', nickname: '', loginMethod: '邮箱密码' })
 const formError = ref('')
+/** 'pick' 选已有软件 / 'new' 就地新建（软件库为空时也能继续） */
+const bindMode = ref<'pick' | 'new'>('pick')
+const newSoftware = ref({ name: '', category: '' })
+const softwareLoading = ref(false)
+const softwareError = ref('')
 
 function show(e: unknown) {
   snack.value = { show: true, text: friendlyError(e, '操作失败') }
@@ -62,26 +68,59 @@ async function load() {
   }
 }
 
-async function openBind() {
-  form.value = { softwareId: '', nickname: '', loginMethod: '邮箱密码' }
-  formError.value = ''
-  dialog.value = true
+async function loadSoftware() {
+  softwareLoading.value = true
+  softwareError.value = ''
   try {
     softwareList.value = await listSoftware()
   } catch (e) {
-    formError.value = friendlyError(e, '软件列表加载失败')
+    softwareError.value = friendlyError(e, '软件列表加载失败')
+  } finally {
+    softwareLoading.value = false
   }
+}
+
+async function openBind() {
+  form.value = { softwareId: '', nickname: '', loginMethod: '邮箱密码' }
+  newSoftware.value = { name: '', category: '' }
+  formError.value = ''
+  // 立即打开抽屉（响应优先），再根据软件列表决定模式：
+  // 之前把"打开"放在 await 之后，网络一慢抽屉就迟迟不出现。
+  bindMode.value = 'pick'
+  dialog.value = true
+  if (!softwareList.value.length) {
+    await loadSoftware()
+    // 偶发失败重试一次：网络抖动不该把用户直接踢进"新建"模式
+    if (!softwareList.value.length && !softwareError.value) await loadSoftware()
+  }
+  // 只有"确认加载完、确实一条都没有、也没有报错"才切到新建；
+  // 加载失败时留在选择模式并显示错误与重试，避免误判成"没有软件"
+  if (!softwareList.value.length && !softwareLoading.value && !softwareError.value) bindMode.value = 'new'
 }
 
 async function submitBind() {
   formError.value = ''
-  if (!form.value.softwareId) {
-    formError.value = '先选一个软件'
+  const creating = bindMode.value === 'new'
+  if (creating && !newSoftware.value.name.trim()) {
+    formError.value = '先填软件名称'
+    return
+  }
+  if (!creating && !form.value.softwareId) {
+    formError.value = '先选一个软件，或切到「新建软件」'
     return
   }
   busy.value = true
   try {
-    await bindEmailToSoftware(id, form.value.softwareId, {
+    let targetId = form.value.softwareId
+    if (creating) {
+      const created = await createSoftware({
+        name: newSoftware.value.name.trim(),
+        category: newSoftware.value.category.trim()
+      })
+      targetId = created.id
+      await loadSoftware()
+    }
+    await bindEmailToSoftware(id, targetId, {
       nickname: form.value.nickname,
       loginMethod: form.value.loginMethod
     })
@@ -106,7 +145,10 @@ async function unbind(link: EmailAccountLink) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  await loadSoftware()
+})
 </script>
 
 <template>
@@ -205,28 +247,54 @@ onMounted(load)
     <AaSheet
       v-model="dialog"
       title="把这个邮箱绑定到软件"
-      subtitle="会在所选软件下新建一个账号，并自动把这个邮箱绑定上去。"
+      subtitle="选定软件后会新建一个账号并自动绑定；也可以在这里直接新建软件。"
       submit-text="确认绑定"
       submit-test-id="email-bind-save"
       :busy="busy"
       @submit="submitBind"
     >
+      <v-alert v-if="softwareError" type="warning" variant="tonal" density="compact" class="mb-3">
+        {{ softwareError }}
+        <a href="javascript:void 0" class="text-decoration-underline ms-1" @click="loadSoftware">重试</a>
+      </v-alert>
+
+      <!-- 两种来源：选已有 / 就地新建，避免"软件库为空就卡死" -->
+      <div class="aa-seg mb-3">
+        <button type="button" :class="['aa-seg-btn', { active: bindMode === 'pick' }]" @click="bindMode = 'pick'">
+          选择已有软件
+        </button>
+        <button type="button" :class="['aa-seg-btn', { active: bindMode === 'new' }]" @click="bindMode = 'new'">
+          新建软件
+        </button>
+      </div>
+
       <div class="aa-form-grid">
-        <div class="aa-span-2">
-          <div class="aa-section-label">1. 绑定到哪个软件 <span class="aa-req">*</span></div>
-          <v-select
-            v-model="form.softwareId"
-            label="选择软件"
-            :items="softwareList.map((s) => ({ title: `${s.name} · ${s.category || '未分类'}`, value: s.id }))"
-            hide-details="auto"
-            data-testid="email-bind-software"
-          />
-          <v-alert v-if="!softwareList.length" type="info" variant="tonal" density="compact" class="mt-2">
-            还没有登记任何软件，先去
-            <a href="#/software" class="text-decoration-underline">软件页</a>
-            建一个。
-          </v-alert>
-        </div>
+        <template v-if="bindMode === 'pick'">
+          <div class="aa-span-2">
+            <div class="aa-section-label">1. 绑定到哪个软件 <span class="aa-req">*</span></div>
+            <v-select
+              v-model="form.softwareId"
+              :label="softwareLoading ? '正在加载软件…' : '选择软件'"
+              :items="softwareList.map((s) => ({ title: `${s.name} · ${s.category || '未分类'}`, value: s.id }))"
+              :no-data-text="softwareLoading ? '正在加载…' : '还没有软件，切到「新建软件」'"
+              :loading="softwareLoading"
+              hide-details="auto"
+              data-testid="email-bind-software"
+            />
+
+          </div>
+        </template>
+        <template v-else>
+          <div class="aa-span-2">
+            <div class="aa-section-label">1. 新软件名称 <span class="aa-req">*</span></div>
+            <v-text-field v-model="newSoftware.name" label="例如：GitHub / Steam" hide-details="auto" data-testid="email-bind-new-name" />
+          </div>
+          <div class="aa-span-2">
+            <div class="aa-section-label">分类（可留空）</div>
+            <v-text-field v-model="newSoftware.category" label="开发工具 / 游戏平台 / 社交" hide-details="auto" data-testid="email-bind-new-category" />
+          </div>
+        </template>
+
         <div>
           <div class="aa-section-label">2. 账号名称</div>
           <v-text-field v-model="form.nickname" label="留空则用「软件名 账号」" hide-details="auto" data-testid="email-bind-nickname" />
