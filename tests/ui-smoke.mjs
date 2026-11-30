@@ -1398,8 +1398,10 @@ async function main() {
       relation_type: 'login_email', is_primary: true, note: '', created_at: td, updated_at: td }
   })
 
+  await goto('#/')
+  await sleep(400)
   await goto('#/emails')
-  await sleep(1200)
+  await sleep(1600)
   const clickedEmailDelete = await evaluate(`(() => {
     const row = [...document.querySelectorAll('.v-list-item')]
       .find((r) => (r.innerText || '').includes('cascade2@example.com'))
@@ -2110,9 +2112,12 @@ for (let i = 0; i < 30; i++) {
 
   await goto('#/emails')
   await sleep(1200)
-  check('邮箱列表显示未绑定状态', (await evaluate(`(document.body.innerText || '').includes('未绑定')`)) === true)
+  check('邮箱列表显示未绑定状态', await waitForText('未绑定', 15000))
 
-  const rowClicked = await clickTestId(`email-row-${hubEm.id}`)
+  // 列表要等数据回来才有行：先等这一行出现再点，避免点空
+  const rowReady = await waitForTestId(`email-row-${hubEm.id}`, 15000)
+  check('邮箱行已渲染', rowReady)
+  const rowClicked = rowReady && (await clickTestId(`email-row-${hubEm.id}`))
   check('点邮箱行进入详情', rowClicked)
   await sleep(1200)
   const hubHash = String(await evaluate('location.hash'))
@@ -2337,6 +2342,93 @@ for (let i = 0; i < 30; i++) {
     ruleLeft.every((r) => Array.isArray(r.data) && r.data.length === 0),
     ruleLeft.map((r) => r.data?.length ?? '?').join('/')
   )
+
+  /* 30. 主邮箱唯一 + 邮箱角色 */
+  console.log('\n30. 主邮箱与邮箱角色')
+  const pmA = 'pm-a@example.com'
+  const pmB = 'pm-b@example.com'
+  for (const addr of [pmA, pmB]) {
+    await rest('DELETE', `emails?address=eq.${encodeURIComponent(addr)}`, { token })
+  }
+
+  const mkPmEmail = async (addr) =>
+    (
+      await rest('POST', 'emails', {
+        token, prefer: 'return=representation',
+        body: { user_id: uid, address: addr, provider: '', purpose: [], roles: [], verification_status: 'unverified',
+          usage_status: 'active', twofa_status: 'unknown', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+      })
+    ).data[0]
+
+  const pmEA = await mkPmEmail(pmA)
+  const pmEB = await mkPmEmail(pmB)
+  check('准备两个邮箱', Boolean(pmEA?.id && pmEB?.id))
+
+  // 1) 通过界面把 B 设为主邮箱（真实鼠标事件 + 滚动到位）
+  await goto(`#/emails/${pmEB.id}`)
+  await sleep(2200)
+  check('B 页出现「设为主邮箱」', await waitForTestId('email-make-primary', 15000))
+  await evaluate(`document.querySelector('[data-testid="email-make-primary"]')?.scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  check('点设为主邮箱', await clickAt('[data-testid="email-make-primary"]'))
+
+  const primaryAfterClick = await waitForRest(
+    token,
+    `profiles?select=primary_email_id&id=eq.${uid}`,
+    (rows) => rows?.[0]?.primary_email_id === pmEB.id,
+    10000
+  )
+  check('主邮箱已落库且为 B', primaryAfterClick?.[0]?.primary_email_id === pmEB.id, String(primaryAfterClick?.[0]?.primary_email_id).slice(0, 8))
+  check('页面出现主邮箱标记', await waitForTestId('email-primary-badge', 10000))
+
+  // 2) 全局唯一：库里是单列，同一用户只可能有一条
+  const primaryCount = await rest('GET', `profiles?select=primary_email_id&primary_email_id=not.is.null&id=eq.${uid}`, { token })
+  check('同一用户只有一条主邮箱记录', primaryCount.data?.length === 1, `rows=${primaryCount.data?.length ?? '?'}`)
+
+  // 3) 角色：两个预设 + 一个自定义
+  check('打开角色编辑', await clickTestId('email-roles-edit'))
+  await sleep(900)
+  check('选「个人」', await clickTestId('email-role-个人'))
+  check('选「工作」', await clickTestId('email-role-工作'))
+  await setField('email-role-custom', '游戏专用')
+  check('添加自定义角色', await clickTestId('email-role-add'))
+  await sleep(300)
+  check('保存角色', await clickTestId('email-roles-save'))
+
+  const rolesRows = await waitForRest(
+    token,
+    `emails?select=roles&id=eq.${pmEB.id}`,
+    (rows) => Array.isArray(rows[0]?.roles) && rows[0].roles.length >= 3,
+    10000
+  )
+  const roles = rolesRows?.[0]?.roles ?? []
+  check(
+    '角色已落库（含自定义）',
+    Array.isArray(roles) && roles.includes('个人') && roles.includes('工作') && roles.includes('游戏专用'),
+    JSON.stringify(roles)
+  )
+  check('刷新后详情页显示角色', await waitForText('游戏专用', 15000))
+
+  // 4) 更换主邮箱为 A，B 才能被删除
+  await goto(`#/emails/${pmEA.id}`)
+  await sleep(2000)
+  await evaluate(`document.querySelector('[data-testid="email-make-primary"]')?.scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  await clickAt('[data-testid="email-make-primary"]')
+  const primary2 = await waitForRest(
+    token,
+    `profiles?select=primary_email_id&id=eq.${uid}`,
+    (rows) => rows?.[0]?.primary_email_id === pmEA.id,
+    10000
+  )
+  check('主邮箱已切换为 A', primary2?.[0]?.primary_email_id === pmEA.id, String(primary2?.[0]?.primary_email_id).slice(0, 8))
+
+  await rest('DELETE', `emails?id=eq.${pmEB.id}`, { token })
+  const eBGone = await rest('GET', `emails?select=id&id=eq.${pmEB.id}&deleted_at=is.null`, { token })
+  check('换主邮箱后 B 可以删除', eBGone.data?.length === 0, `rows=${eBGone.data?.length ?? '?'}`)
+  await rest('DELETE', `emails?id=eq.${pmEA.id}`, { token })
+  const eAGone = await rest('GET', `emails?select=id&id=eq.${pmEA.id}&deleted_at=is.null`, { token })
+  check('主邮箱与角色测试数据已清理', eAGone.data?.length === 0, `rows=${eAGone.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */

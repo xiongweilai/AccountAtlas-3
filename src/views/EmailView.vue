@@ -7,6 +7,7 @@ import {
   VERIFICATION_LABEL,
   USAGE_LABEL,
   countEmailAccounts,
+  getPrimaryEmailId,
   createEmail,
   deleteEmail,
   listEmails,
@@ -16,6 +17,7 @@ import {
 
 const rows = ref<EmailRow[]>([])
 const boundCounts = ref(new Map<string, number>())
+const primaryId = ref<string | null>(null)
 const loading = ref(true)
 const dialog = ref(false)
 const busy = ref(false)
@@ -28,7 +30,9 @@ async function load() {
   loading.value = true
   try {
     rows.value = await listEmails()
-    boundCounts.value = await countEmailAccounts()
+    const [counts, primary] = await Promise.all([countEmailAccounts(), getPrimaryEmailId().catch(() => null)])
+    boundCounts.value = counts
+    primaryId.value = primary
   } catch (e) {
     show(e)
   } finally {
@@ -122,7 +126,10 @@ watch(
                 <span class="text-body-2 font-weight-bold" style="color: var(--aa-text-2)">{{ row.address.slice(0, 1).toUpperCase() }}</span>
               </v-avatar>
             </template>
-            <v-list-item-title>{{ row.address }}</v-list-item-title>
+            <v-list-item-title class="d-flex align-center" style="gap: 6px">
+              {{ row.address }}
+              <v-chip v-if="primaryId === row.id" size="x-small" color="primary" data-testid="email-primary-chip">主邮箱</v-chip>
+            </v-list-item-title>
             <v-list-item-subtitle>
               {{ row.provider || '未填服务商' }} · {{ row.purpose.join(' / ') || '未分类' }} ·
               {{ VERIFICATION_LABEL[row.verification_status] }} · {{ USAGE_LABEL[row.usage_status] }}

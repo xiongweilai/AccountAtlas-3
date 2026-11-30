@@ -15,6 +15,8 @@ export interface EmailRow {
   verification_status: VerificationStatus
   usage_status: UsageStatus
   twofa_status: YesNoUnknown
+  /** 邮箱自身的角色（可多个）：个人 / 工作 / 注册专用 … 与"关联用途"是两回事 */
+  roles?: string[] | null
   note: string
   created_at: number
   updated_at: number
@@ -89,10 +91,23 @@ export async function createEmail(input: {
     })
     .select()
     .single()
-  return unwrap(res) as EmailRow
+  const row = unwrap(res) as EmailRow
+  // 用户的第一个邮箱自动成为主邮箱（之后可随时更换）
+  try {
+    const primary = await getPrimaryEmailId()
+    if (!primary) await setPrimaryEmail(row.id)
+  } catch {
+    /* 主邮箱设置失败不应阻塞邮箱创建 */
+  }
+  return row
 }
 
 export async function deleteEmail(id: string): Promise<void> {
+  // 主邮箱是全局唯一身份，不能直接删（任务书 §5.1）
+  const primary = await getPrimaryEmailId().catch(() => null)
+  if (primary && primary === id) {
+    throw new Error('这是当前的主邮箱，请先把另一个邮箱设为主邮箱，再删除它')
+  }
   const t = now()
   // 邮箱没了，指向它的关联关系也失去意义；不做这步账号详情会继续显示一个已删邮箱
   const rel = await supabase
@@ -881,4 +896,54 @@ export async function listAccountsWithoutEmail(softwareId: string, emailId: stri
     .is('deleted_at', null)
   const linked = new Set((unwrap(res) as { source_id: string }[]).map((r) => r.source_id))
   return accounts.filter((a) => !linked.has(a.id))
+}
+
+
+/* ---------------- 邮箱角色与全局主邮箱 ---------------- */
+
+/** 预设角色；用户可以在此基础上自由增删 */
+export const EMAIL_ROLE_PRESETS = ['个人', '工作', '注册专用', '备用', '商务', '其他'] as const
+
+/** 把字符串数组归一：去空、去重、保留顺序 */
+export function normalizeRoles(input: unknown): string[] {
+  const list = Array.isArray(input) ? input : typeof input === 'string' ? input.split(/[,，\s]+/) : []
+  const out: string[] = []
+  for (const raw of list) {
+    const v = String(raw ?? '').trim()
+    if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
+export async function updateEmailRoles(emailId: string, roles: string[]): Promise<void> {
+  const res = await supabase
+    .from('emails')
+    .update({ roles: normalizeRoles(roles), updated_at: now() })
+    .eq('id', emailId)
+  if (res.error) throw new Error(res.error.message)
+}
+
+/** 当前全局主邮箱（未设置时返回 null） */
+export async function getPrimaryEmailId(): Promise<string | null> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) return null
+  const res = await supabase.from('profiles').select('primary_email_id').eq('id', userId).maybeSingle()
+  if (res.error) throw new Error(res.error.message)
+  return (res.data as { primary_email_id: string | null } | null)?.primary_email_id ?? null
+}
+
+/**
+ * 设为主邮箱。全系统只允许一个——写的是 profiles 上的单列，
+ * 天然保证唯一；不会改任何账号的登录邮箱，也不会建立关联。
+ */
+export async function setPrimaryEmail(emailId: string): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const check = await supabase.from('emails').select('id').eq('id', emailId).is('deleted_at', null).maybeSingle()
+  if (check.error) throw new Error(check.error.message)
+  if (!check.data) throw new Error('这个邮箱不存在或已被删除，不能设为主邮箱')
+  const res = await supabase.from('profiles').update({ primary_email_id: emailId }).eq('id', userId)
+  if (res.error) throw new Error(res.error.message)
 }

@@ -9,13 +9,18 @@ import {
   VERIFICATION_LABEL,
   createAccount,
   createSoftware,
+  EMAIL_ROLE_PRESETS,
   getEmail,
+  getPrimaryEmailId,
   linkAccountEmail,
   listAccountsWithoutEmail,
   listEmailAccounts,
   listSoftware,
+  normalizeRoles,
   relationPurposes,
+  setPrimaryEmail,
   unlinkRelation,
+  updateEmailRoles,
   type AccountRow,
   type EmailAccountLink,
   type EmailRow,
@@ -71,13 +76,70 @@ function show(e: unknown) {
   snack.value = { show: true, text: friendlyError(e, '操作失败') }
 }
 
+const primaryId = ref<string | null>(null)
+const rolesOpen = ref(false)
+const roleDraft = ref<string[]>([])
+const customRole = ref('')
+const rolesBusy = ref(false)
+
+const isPrimary = computed(() => Boolean(primaryId.value) && primaryId.value === id)
+const rolePresets = EMAIL_ROLE_PRESETS
+
+function openRoles() {
+  roleDraft.value = [...(email.value?.roles ?? [])]
+  customRole.value = ''
+  rolesOpen.value = true
+}
+
+function toggleRole(r: string) {
+  roleDraft.value = roleDraft.value.includes(r)
+    ? roleDraft.value.filter((x) => x !== r)
+    : [...roleDraft.value, r]
+}
+
+function addCustomRole() {
+  const v = customRole.value.trim()
+  if (!v) return
+  roleDraft.value = normalizeRoles([...roleDraft.value, v])
+  customRole.value = ''
+}
+
+async function saveRoles() {
+  rolesBusy.value = true
+  try {
+    await updateEmailRoles(id, roleDraft.value)
+    rolesOpen.value = false
+    await load()
+    snack.value = { show: true, text: '角色已保存' }
+  } catch (e) {
+    snack.value = { show: true, text: friendlyError(e, '保存失败') }
+  } finally {
+    rolesBusy.value = false
+  }
+}
+
+async function makePrimary() {
+  try {
+    await setPrimaryEmail(id)
+    primaryId.value = id
+    snack.value = { show: true, text: '已设为主邮箱' }
+  } catch (e) {
+    snack.value = { show: true, text: friendlyError(e, '设置失败') }
+  }
+}
+
 async function load() {
   loading.value = true
   try {
     // 两个查询互不依赖，并行能把等待砍一半（直连 Supabase 每次往返几百毫秒）
-    const [mail, linkList] = await Promise.all([getEmail(id), listEmailAccounts(id)])
+    const [mail, linkList, primary] = await Promise.all([
+      getEmail(id),
+      listEmailAccounts(id),
+      getPrimaryEmailId().catch(() => null)
+    ])
     email.value = mail
     links.value = linkList
+    primaryId.value = primary
   } catch (e) {
     show(e)
   } finally {
@@ -228,7 +290,20 @@ onMounted(async () => {
           <h1 class="text-h6 font-weight-bold mb-1 text-truncate" data-testid="email-detail-address">
             {{ email?.address || '邮箱详情' }}
           </h1>
-          <p class="aa-subtitle mb-0">绑定在 {{ boundSoftwareCount }} 个软件上 · 共 {{ links.length }} 个账号</p>
+          <div class="d-flex align-center flex-wrap mb-1" style="gap: 6px">
+            <p class="aa-subtitle mb-0 me-2">绑定在 {{ boundSoftwareCount }} 个软件上 · 共 {{ links.length }} 个账号</p>
+            <v-chip v-if="isPrimary" size="x-small" color="primary" data-testid="email-primary-badge">主邮箱</v-chip>
+            <v-btn
+              v-else
+              size="x-small"
+              variant="text"
+              color="primary"
+              data-testid="email-make-primary"
+              @click="makePrimary"
+            >
+              设为主邮箱
+            </v-btn>
+          </div>
         </div>
       </div>
       <v-btn
@@ -256,6 +331,25 @@ onMounted(async () => {
           <v-chip v-if="email" size="small" class="aa-chip">{{ USAGE_LABEL[email.usage_status] }}</v-chip>
         </div>
         <div v-if="email?.note" class="aa-subtitle">{{ email.note }}</div>
+        <v-divider class="my-3" />
+        <div class="d-flex align-center flex-wrap" style="gap: 8px">
+          <span class="aa-subtitle me-1">邮箱角色</span>
+          <v-chip
+            v-for="r in email?.roles ?? []"
+            :key="r"
+            size="small"
+            class="aa-chip"
+            data-testid="email-role-chip"
+          >
+            {{ r }}
+          </v-chip>
+          <span v-if="!(email?.roles ?? []).length" class="aa-field-hint">还没有角色</span>
+          <v-spacer />
+          <v-btn size="small" variant="text" color="primary" data-testid="email-roles-edit" @click="openRoles">
+            编辑角色
+          </v-btn>
+        </div>
+        <p class="aa-field-hint mt-1">角色描述邮箱本身（个人/工作/注册专用…）；关联用途描述它在某个账号里的作用，两者分开。</p>
       </v-card>
 
       <div class="d-flex align-center mb-2">
@@ -311,6 +405,59 @@ onMounted(async () => {
         </div>
       </v-card>
     </template>
+
+    <AaSheet
+      v-model="rolesOpen"
+      title="邮箱角色"
+      subtitle="一个邮箱可以同时是「个人」和「商务」。角色不影响任何账号的登录邮箱。"
+      submit-text="保存角色"
+      submit-test-id="email-roles-save"
+      :busy="rolesBusy"
+      @submit="saveRoles"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">预设角色（可多选）</div>
+          <div class="aa-purpose-row">
+            <button
+              v-for="r in rolePresets"
+              :key="r"
+              type="button"
+              :data-testid="`email-role-${r}`"
+              :class="['aa-purpose', { active: roleDraft.includes(r) }]"
+              @click="toggleRole(r)"
+            >
+              {{ r }}
+            </button>
+          </div>
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">自定义角色</div>
+          <div class="d-flex" style="gap: 8px">
+            <v-text-field
+              v-model="customRole"
+              label="例如：游戏专用 / 域名注册"
+              hide-details="auto"
+              class="flex-grow-1"
+              data-testid="email-role-custom"
+              @keyup.enter="addCustomRole"
+            />
+            <v-btn variant="tonal" data-testid="email-role-add" @click="addCustomRole">添加</v-btn>
+          </div>
+          <div class="aa-purpose-row mt-3">
+            <button
+              v-for="r in roleDraft.filter((x) => !rolePresets.includes(x))"
+              :key="r"
+              type="button"
+              class="aa-purpose active"
+              @click="toggleRole(r)"
+            >
+              {{ r }} ✕
+            </button>
+          </div>
+        </div>
+      </div>
+    </AaSheet>
 
     <AaSheet
       v-model="dialog"

@@ -51,10 +51,12 @@ watch(
 <template>
   <v-app>
     <v-main :class="chrome ? 'pb-16' : ''">
-      <router-view v-slot="{ Component }">
+      <router-view v-slot="{ Component, route }">
         <!-- 只做进场：离场动画会让每次切页多等一个淡出，手感变慢 -->
+        <!-- :key 用完整路径：从 /emails/A 直接跳到 /emails/B 时组件会重建。
+             否则详情页读取的 route.params 仍是旧值，表现为"改了没生效" -->
         <Transition name="aa-page" appear>
-          <component :is="Component" />
+          <component :is="Component" :key="route.fullPath" />
         </Transition>
       </router-view>
     </v-main>

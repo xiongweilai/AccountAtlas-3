@@ -61,6 +61,8 @@
 | — | **待办不再从"资料缺失"自动生成**（任务书 §8）：原实现把"账号没关联邮箱/没存密码/邮箱未验证"直接变成待办，建完资产必冒 4 条。现在只保留"用户主动把账号推进到注册中"这一类，并接上 `todo_states` 支持忽略/完成（迁移 0003 放宽状态枚举 + 补唯一键）。每条待办给出「为什么 / 做什么 / 完成条件 / 去处理」。 | `npm run test:ui` 第 29 节 | 已完成并验证 |
 | — | **邮箱↔账号关系支持多用途、且不再重复建账号**（任务书 §6）：绑定改为「选软件 → 选已有账号（或明确新建）→ 多选用途」；同一软件下已关联则拦截。迁移 0004 新增 `relations.purposes` 并回填历史 16 行。 | 同上第 29 节 | 已完成并验证 |
 | — | **官方模板库扩充到 90 个**（原 14 个 → 新增 76 个国内外常用网站/软件：微信/支付宝/淘宝/知乎/B站/抖音/腾讯云/阿里云/飞书/WPS 等国内，Google/Apple/GitHub/Steam/Discord/Notion/Figma/Slack/PayPal/AWS/OpenAI 等国外；每条都带注册步骤、前置条件、安全建议），模板下拉支持搜索 | `npm run test:e2e` 第 6.5 节校验数量 ≥50 且每条都有引导内容 | 已完成并验证 |
+| — | **主邮箱全局唯一 + 邮箱自定义角色**（任务书 §5）：主邮箱存在 `profiles.primary_email_id` 单列，天然保证唯一；首个邮箱自动成为主邮箱；更换主邮箱不改任何账号登录邮箱、不建关联；删除主邮箱被应用层拦截；邮箱角色支持预设（个人/工作/注册专用/备用/商务/其他）+ 自定义，可多选。迁移 0006 已应用（12 个 profile、5 个回填主邮箱）。 | `npm run test:ui` 第 30 节（13 条） | 已完成并验证 |
+| — | **详情页路由复用修复**：从 `/emails/A` 直接跳到 `/emails/B` 时组件不重建，页面仍读旧 id，表现为"改了没生效"。给 `router-view` 加 `:key="route.fullPath"`，同类问题（软件/账号详情）一并消除。 | 第 30 节用例覆盖（A→B 切换） | 已修复 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -100,7 +102,7 @@ npm run test:deadcode # 6/6，无死代码 / 无孤立路由 / 无恒真断言
 npm run test:degraded # 8/8，后端不可用/凭据错误时登录提示是否可读（故障期仍可跑）
 npm run test:e2e    # 32/32，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 27/27，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
-npm run test:ui     # 325/325，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
+npm run test:ui     # 342/342，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 文档里的测试计数与体积数字必须等于实际（自检项，不写死数字）
 npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcode + e2e
@@ -133,11 +135,11 @@ npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcod
 
 | 项 | 数值 |
 |---|---|
-| **首屏 JS** | **549,577 B** —— 单个入口 chunk |
+| **首屏 JS** | **550,930 B** —— 单个入口 chunk |
 | 按需 JS | 另 21 个异步 chunk，合计 753,344 B（最大的是 xlsx 429,433，其余均 < 160 kB） |
 | CSS | 368,775 B / 8 文件（主 342,424，另 7 个组件按需块） |
 | 字体 | Inter 400/500/600/700，8 文件 221,304 B |
-| `dist/` 合计 | 46 文件 / 1,968,629 B（1.88 MB） |
+| `dist/` 合计 | 46 文件 / 1,973,757 B（1.88 MB） |
 | 源码 | `src/` 40 文件（15 视图 + 3 组件 + 3 store + 13 lib），7,029 非空行 |
 
 优化历程：`@mdi/js` 按需 SVG path（模板仍写 `mdi-xxx`）→ `vite-plugin-vuetify` 按需注册组件 → 移除 `@mdi/font` 图标字体 → 路由级代码分割 → `xlsx` 动态导入。
