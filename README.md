@@ -54,7 +54,7 @@ npm run test:deadcode # 死代码 / 孤立路由 / 恒真断言：6/6
 npm run test:degraded # 后端故障时的登录提示：8/8（不依赖后端）
 npm run test:e2e      # 真实 Supabase 数据面：32/32（含 RLS 隔离断言）
 npm run test:deploy   # 可部署性：27/27（子路径部署 + 404 行为 + PWA 资源 + 真实渲染）
-npm run test:ui       # 无头 Chrome 端到端：309/309（需先 npm run serve）
+npm run test:ui       # 无头 Chrome 端到端：325/325（需先 npm run serve）
 npm run test:a11y     # 无障碍审计（名称/标题/键盘）：66/66（需先 npm run serve）
 npm run test:docs     # 文档数字与实际的一致性核对（需先跑完上面各套件）
 npm run test:all      # icons + totp + sheet + vault + schema + contrast + deadcode + e2e

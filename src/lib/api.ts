@@ -653,7 +653,16 @@ export interface RelationRow {
   target_type: string
   target_id: string
   relation_type: RelationType
+  /** 多用途：一条关系可以同时是"登录 + 恢复"。老数据为空数组时回退到 relation_type */
+  purposes?: string[] | null
   created_at: number
+}
+
+/** 读取一条关系的实际用途（兼容只有 relation_type 的老数据） */
+export function relationPurposes(r: RelationRow): RelationType[] {
+  const list = (r.purposes ?? []).filter(Boolean) as RelationType[]
+  if (list.length) return list
+  return r.relation_type ? [r.relation_type] : []
 }
 
 export interface AccountEmailLink {
@@ -708,23 +717,41 @@ export async function listSoftwareEmails(softwareId: string): Promise<{ email: E
 }
 
 /** 建立账号→邮箱关系；同一对同一类型不重复创建 */
-export async function linkAccountEmail(accountId: string, emailId: string, type: RelationType): Promise<void> {
+export async function linkAccountEmail(
+  accountId: string,
+  emailId: string,
+  purposes: RelationType | RelationType[]
+): Promise<void> {
   const { data: userData } = await supabase.auth.getUser()
   const userId = userData.user?.id
   if (!userId) throw new Error('未登录')
 
+  const list = Array.isArray(purposes) ? purposes : [purposes]
+  if (!list.length) throw new Error('至少选择一个用途')
+
   const dup = await supabase
     .from('relations')
-    .select('id')
+    .select('id,purposes,relation_type')
     .eq('source_type', 'account')
     .eq('source_id', accountId)
     .eq('target_type', 'email')
     .eq('target_id', emailId)
-    .eq('relation_type', type)
     .is('deleted_at', null)
     .maybeSingle()
   if (dup.error) throw new Error(dup.error.message)
-  if (dup.data) throw new Error('这条关系已经存在')
+
+  // 已存在同一对关系：把新用途并进去，而不是再插一条（任务书 §6.4）
+  if (dup.data) {
+    const existing = ((dup.data as RelationRow).purposes ?? []).filter(Boolean)
+    const merged = [...new Set([...existing, ...list])]
+    if (merged.length === existing.length) return
+    const upd = await supabase
+      .from('relations')
+      .update({ purposes: merged, updated_at: now() })
+      .eq('id', (dup.data as RelationRow).id)
+    if (upd.error) throw new Error(upd.error.message)
+    return
+  }
 
   const t = now()
   const res = await supabase.from('relations').insert({
@@ -733,7 +760,8 @@ export async function linkAccountEmail(accountId: string, emailId: string, type:
     source_id: accountId,
     target_type: 'email',
     target_id: emailId,
-    relation_type: type,
+    relation_type: list[0],
+    purposes: list,
     is_primary: false,
     note: '',
     created_at: t,
@@ -809,20 +837,48 @@ export async function countEmailAccounts(): Promise<Map<string, number>> {
  * 邮箱 → 软件：在该软件下建一个账号，并把它绑到这个邮箱。
  * 这是"以邮箱为中心"的主操作：从邮箱出发，一次把两边连起来。
  */
-export async function bindEmailToSoftware(
-  emailId: string,
-  softwareId: string,
-  options: { nickname?: string; loginMethod?: string } = {}
-): Promise<AccountRow> {
-  const software = await getSoftware(softwareId)
-  if (!software) throw new Error('软件不存在或已删除')
-  const nickname = (options.nickname ?? '').trim() || `${software.name} 账号`
-  const account = await createAccount(softwareId, {
-    nickname,
-    login_method: options.loginMethod ?? '邮箱密码',
-    register_status: 'created',
-    usage_status: 'active'
-  })
-  await linkAccountEmail(account.id, emailId, 'login_email')
-  return account
+/* ---------------- 待办状态（todo_states） ---------------- */
+
+export type TodoState = 'pending' | 'completed' | 'snoozed' | 'dismissed'
+
+export interface TodoStateRow {
+  todo_key: string
+  state: TodoState
+  updated_at: number
+}
+
+/** 待办的完成/忽略状态。待办本身由数据推导，状态单独存，不混进资产表。 */
+export async function listTodoStates(): Promise<Map<string, TodoState>> {
+  const res = await supabase.from('todo_states').select('todo_key,state,updated_at')
+  const rows = unwrap(res) as TodoStateRow[]
+  return new Map(rows.map((r) => [r.todo_key, r.state]))
+}
+
+export async function setTodoState(todoKey: string, state: TodoState): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const res = await supabase
+    .from('todo_states')
+    .upsert({ user_id: userId, todo_key: todoKey, state, updated_at: Date.now() }, { onConflict: 'user_id,todo_key' })
+  if (res.error) throw new Error(res.error.message)
+}
+
+
+/**
+ * 某个软件下、还没有和这个邮箱建立关系的账号。
+ * 邮箱详情页绑定时优先从这里选，避免"每绑定一次就多一个账号"（任务书 §6.2）。
+ */
+export async function listAccountsWithoutEmail(softwareId: string, emailId: string): Promise<AccountRow[]> {
+  const accounts = await listAccounts(softwareId)
+  if (!accounts.length) return []
+  const res = await supabase
+    .from('relations')
+    .select('source_id')
+    .eq('target_type', 'email')
+    .eq('target_id', emailId)
+    .in('source_id', accounts.map((a) => a.id))
+    .is('deleted_at', null)
+  const linked = new Set((unwrap(res) as { source_id: string }[]).map((r) => r.source_id))
+  return accounts.filter((a) => !linked.has(a.id))
 }

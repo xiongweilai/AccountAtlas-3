@@ -2123,6 +2123,13 @@ for (let i = 0; i < 30; i++) {
     await sleep(250)
   }
   await setField('email-bind-nickname', '邮箱登录账号')
+  // 该软件下没有账号时，显式切到「新建账号」
+  const hasAccountSelect = await evaluate(`Boolean(document.querySelector('[data-testid="email-bind-account"]'))`)
+  if (!hasAccountSelect) {
+    await clickTestId('email-bind-mode-create')
+    await sleep(300)
+    await setField('email-bind-nickname', '邮箱登录账号')
+  }
   check('提交绑定', await clickTestId('email-bind-save'))
   await sleep(2500)
 
@@ -2183,6 +2190,135 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `emails?id=eq.${hubEm.id}`, { token })
   const hubLeft = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent(hubEmail)}`, { token })
   check('邮箱中心测试数据已清理', Array.isArray(hubLeft.data) && hubLeft.data.length === 0)
+
+  /* 29. 业务规则：普通资产不产生待办、重复绑定不新建账号 */
+  console.log('\n29. 业务规则回归')
+  const ruleSoftware = '规则测试软件'
+  const ruleEmail = 'rule-test@example.com'
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(ruleEmail)}`, { token })
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(ruleSoftware)}`, { token })
+
+  await goto('#/todos')
+  await sleep(1500)
+  const todosBefore = await evaluate(`document.querySelectorAll('[data-testid="todo-go"]').length`)
+
+  const ruleSw = (
+    await rest('POST', 'software', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, name: ruleSoftware, category: '', official_url: '', signup_url: '', intro: '', note: '', tags: [], created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const ruleEm = (
+    await rest('POST', 'emails', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, address: ruleEmail, provider: '', purpose: [], verification_status: 'unverified', usage_status: 'active', twofa_status: 'unknown', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const ruleAcc = (
+    await rest('POST', 'accounts', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, software_id: ruleSw.id, nickname: '规则账号', username: '', login_method: '', purpose: 'personal', register_status: 'created', usage_status: 'active', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  check('准备软件/邮箱/账号（均为普通资产）', Boolean(ruleSw?.id && ruleEm?.id && ruleAcc?.id))
+
+  await goto('#/todos')
+  await sleep(1800)
+  const todosAfter = await evaluate(`document.querySelectorAll('[data-testid="todo-go"]').length`)
+  check('创建普通资产不新增待办', todosAfter === todosBefore, `前 ${todosBefore} / 后 ${todosAfter}`)
+
+  await rest('PATCH', `accounts?id=eq.${ruleAcc.id}`, { token, prefer: 'return=representation', body: { register_status: 'pending', updated_at: Date.now() } })
+  // 先离开再回来：hash 不变时组件不会重新挂载，读到的是旧数据
+  await goto('#/software')
+  await sleep(500)
+  await goto('#/todos')
+  await sleep(1800)
+  const todosRegister = await evaluate(`document.querySelectorAll('[data-testid="todo-go"]').length`)
+  check('用户主动发起注册后才产生待办', todosRegister === todosBefore + 1, `${todosBefore} → ${todosRegister}`)
+
+  const todoText = String(await evaluate('document.body.innerText'))
+  check('待办说明了要做什么', todoText.includes('开始注册'), '')
+  check('待办写明了完成条件', todoText.includes('完成条件'), '')
+
+  check('忽略该待办', await clickTestId('todo-dismiss'))
+  let todosAfterDismiss = todosRegister
+  for (let i = 0; i < 20; i++) {
+    await sleep(400)
+    todosAfterDismiss = await evaluate(`document.querySelectorAll('[data-testid="todo-go"]').length`)
+    if (todosAfterDismiss === todosBefore) break
+  }
+  check('忽略后不再出现', todosAfterDismiss === todosBefore, `${todosAfterDismiss}`)
+  const stateRow = await rest('GET', `todo_states?select=todo_key,state&todo_key=eq.${encodeURIComponent('register:' + ruleAcc.id)}`, { token })
+  check('状态已落库（todo_states）', stateRow.data?.[0]?.state === 'dismissed', JSON.stringify(stateRow.data?.[0] ?? null))
+
+  // 重复绑定：第二次应复用，不新建账号
+  await goto(`#/emails/${ruleEm.id}`)
+  await sleep(2200)
+  const bindTwice = async (chooseCreate) => {
+    // 上一次抽屉的关闭动画可能还没结束，点"打开"会被吞掉；重试直到真出现
+    let opened = false
+    for (let i = 0; i < 12; i++) {
+      await clickTestId('email-bind-open')
+      await sleep(500)
+      opened = await waitForTestId('email-bind-software', 1500)
+      if (opened) break
+    }
+    if (!opened) return { picked: false, dupNotice: false }
+    await sleep(300)
+    await clickAt('[data-testid="email-bind-software"] input')
+    await sleep(700)
+    const picked = await evaluate(`(() => {
+      const el = [...document.querySelectorAll('.v-overlay .v-list-item')].find((e) => (e.innerText || '').includes(${JSON.stringify(ruleSoftware)}))
+      if (!el) return false
+      el.click()
+      return true
+    })()`)
+    // 选完选项下拉会自动收起；这里不要按 Escape——那会把抽屉也一起关掉
+    await sleep(1200)
+    let dupNotice = false
+    for (let i = 0; i < 20; i++) {
+      await sleep(300)
+      dupNotice = await evaluate(`Boolean(document.querySelector('[data-testid="email-bind-already"]'))`)
+      if (dupNotice) break
+    }
+    if (chooseCreate) {
+      await clickTestId('email-bind-mode-create')
+      await sleep(300)
+    }
+    await clickTestId('email-bind-save')
+    await sleep(3500)
+    return { picked, dupNotice }
+  }
+
+  const firstBind = await bindTwice(false)
+  check('第一次绑定选中了软件', Boolean(firstBind.picked))
+  const accCount1 = await rest('GET', `accounts?select=id,nickname&software_id=eq.${ruleSw.id}`, { token })
+  check('首次绑定复用已有账号（不新建）', accCount1.data?.length === 1, `rows=${accCount1.data?.length ?? '?'}`)
+  check('复用的正是那条已有账号', accCount1.data?.[0]?.nickname === '规则账号', String(accCount1.data?.[0]?.nickname))
+
+  const secondBind = await bindTwice(true)
+  check('再次打开时提示已经关联过', Boolean(secondBind.dupNotice))
+  const accCount2 = await rest('GET', `accounts?select=id&software_id=eq.${ruleSw.id}`, { token })
+  check('重复绑定不会新建账号', accCount2.data?.length === 1, `rows=${accCount2.data?.length ?? '?'}`)
+  const relCount = await rest('GET', `relations?select=id,purposes&target_id=eq.${ruleEm.id}&target_type=eq.email`, { token })
+  check('同一对资产只有 1 条关系', relCount.data?.length === 1, `rows=${relCount.data?.length ?? '?'}`)
+  check('关系带上了用途数组', Array.isArray(relCount.data?.[0]?.purposes) && relCount.data[0].purposes.includes('login_email'), JSON.stringify(relCount.data?.[0]?.purposes ?? null))
+
+  await rest('DELETE', `todo_states?todo_key=eq.${encodeURIComponent('register:' + ruleAcc.id)}`, { token })
+  await rest('DELETE', `relations?target_id=eq.${ruleEm.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${ruleAcc.id}`, { token })
+  await rest('DELETE', `software?id=eq.${ruleSw.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${ruleEm.id}`, { token })
+  const ruleLeft = await Promise.all([
+    rest('GET', `accounts?select=id&id=eq.${ruleAcc.id}`, { token }),
+    rest('GET', `software?select=id&id=eq.${ruleSw.id}`, { token }),
+    rest('GET', `emails?select=id&id=eq.${ruleEm.id}`, { token })
+  ])
+  check(
+    '规则回归测试数据已清理',
+    ruleLeft.every((r) => Array.isArray(r.data) && r.data.length === 0),
+    ruleLeft.map((r) => r.data?.length ?? '?').join('/')
+  )
 }
 
 /* ---------------- 收尾 ---------------- */

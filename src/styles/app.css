@@ -702,3 +702,26 @@ html[data-theme='dark'] body {
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
 }
+/* 用途多选：一排可点的胶囊 */
+.aa-purpose-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.aa-purpose {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--aa-border);
+  background: var(--aa-surface-2);
+  color: var(--aa-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.aa-purpose.active {
+  background: var(--aa-primary);
+  border-color: var(--aa-primary);
+  color: #fff;
+  font-weight: 600;
+}

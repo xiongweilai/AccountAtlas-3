@@ -1,82 +1,63 @@
-import type { AccountRow, EmailRow, RelationRow, SoftwareRow } from './api'
+import type { AccountRow, SoftwareRow } from './api'
 
+/**
+ * 待办推导。
+ *
+ * 业务规则（任务书 §8）：
+ *   - 只有三类来源：用户任务、注册任务、满足明确规则的系统提醒。
+ *   - **不允许**因为资产缺少资料（没关联邮箱、没存密码、邮箱未验证）就自动生成待办。
+ *     空字段不等于待办。
+ *
+ * 所以这里只保留"用户自己把账号状态推进到注册中"这一类——
+ * 那是用户主动发起的流程，不是系统凭空猜测。
+ *
+ * 其余字段用于告诉用户"为什么"和"去哪儿做"（任务书 §8.3）。
+ */
 export interface DerivedTodo {
   id: string
-  kind: 'register' | 'email' | 'password' | 'verify'
+  kind: 'register'
   title: string
+  /** 为什么需要处理 */
   detail: string
+  /** 具体要做什么 */
+  action: string
+  /** 完成条件 */
+  doneWhen: string
   route: string
   severity: 'warn' | 'info'
+  source: 'registration'
 }
 
 export interface TodoInput {
   accounts: AccountRow[]
   software: SoftwareRow[]
-  emails: EmailRow[]
-  relations: RelationRow[]
-  secrets: { owner_id: string | null; item_type: string }[]
 }
 
-/** 全部由真实数据推导，不落库 */
+const REGISTER_ACTION: Record<string, string> = {
+  pending: '开始注册：打开该账号，在「注册状态」里改成「注册中」，按模板步骤操作。',
+  in_progress: '继续注册：完成后把「注册状态」改成「已完成」，并补上登录标识。'
+}
+
 export function deriveTodos(input: TodoInput): DerivedTodo[] {
   const out: DerivedTodo[] = []
   const softwareName = (id: string) => input.software.find((s) => s.id === id)?.name ?? '未知软件'
-  const emailLinked = (accountId: string) =>
-    input.relations.some(
-      (r) =>
-        (r.source_type === 'account' && r.source_id === accountId && r.target_type === 'email') ||
-        (r.target_type === 'account' && r.target_id === accountId && r.source_type === 'email')
-    )
-  const hasSecret = (accountId: string, type: string) =>
-    input.secrets.some((s) => s.owner_id === accountId && s.item_type === type)
 
   for (const a of input.accounts) {
-    const name = a.nickname || softwareName(a.software_id)
-    if (a.register_status === 'pending' || a.register_status === 'in_progress') {
-      out.push({
-        id: `register:${a.id}`,
-        kind: 'register',
-        title: `完成「${name}」的注册`,
-        detail: `${softwareName(a.software_id)} · 当前状态：${a.register_status === 'pending' ? '待创建' : '注册中'}`,
-        route: `/accounts/${a.id}`,
-        severity: 'warn'
-      })
-    }
-    if (!emailLinked(a.id)) {
-      out.push({
-        id: `email:${a.id}`,
-        kind: 'email',
-        title: `给「${name}」关联邮箱`,
-        detail: '没有邮箱关系，账号出问题时很难找回',
-        route: `/accounts/${a.id}`,
-        severity: 'info'
-      })
-    }
-    if (!hasSecret(a.id, 'password')) {
-      out.push({
-        id: `password:${a.id}`,
-        kind: 'password',
-        title: `把「${name}」的密码存进保险库`,
-        detail: '存进去以后就不用自己记了',
-        route: `/accounts/${a.id}`,
-        severity: 'info'
-      })
-    }
+    if (a.register_status !== 'pending' && a.register_status !== 'in_progress') continue
+    const sw = softwareName(a.software_id)
+    const name = a.nickname || sw
+    out.push({
+      id: `register:${a.id}`,
+      kind: 'register',
+      title: `完成「${name}」的注册`,
+      detail: `${sw} · 你把这个账号标记为「${a.register_status === 'pending' ? '未开始' : '注册中'}」，注册流程还没走完。`,
+      action: REGISTER_ACTION[a.register_status] ?? '打开该账号继续完成注册。',
+      doneWhen: '把「注册状态」改成「已完成」，或改成「已取消」。',
+      route: `/accounts/${a.id}`,
+      severity: 'warn',
+      source: 'registration'
+    })
   }
 
-  for (const e of input.emails) {
-    if (e.verification_status === 'unverified') {
-      out.push({
-        id: `verify:${e.id}`,
-        kind: 'verify',
-        title: `确认邮箱 ${e.address} 的验证状态`,
-        detail: '未验证的邮箱在找回账号时可能不可靠',
-        route: '/emails',
-        severity: 'info'
-      })
-    }
-  }
-
-  const order: Record<DerivedTodo['kind'], number> = { register: 0, verify: 1, email: 2, password: 3 }
-  return out.sort((a, b) => order[a.kind] - order[b.kind])
+  return out
 }

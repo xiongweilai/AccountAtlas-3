@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { listAllAccounts, listAllEmails, listAllRelations, listSoftware } from '../lib/api'
+import { listAllAccounts, listAllEmails, listAllRelations, listSoftware, listTodoStates } from '../lib/api'
 import { listVaultItems } from '../lib/vaultApi'
 import { deriveTodos, type DerivedTodo } from '../lib/todos'
 import { useSessionStore } from '../stores/session'
@@ -22,12 +22,13 @@ const centers = [
 
 onMounted(async () => {
   try {
-    const [software, accounts, emails, relations, secrets] = await Promise.all([
+    const [software, accounts, emails, relations, secrets, todoStates] = await Promise.all([
       listSoftware(),
       listAllAccounts(),
       listAllEmails(),
       listAllRelations(),
-      listVaultItems().catch(() => [])
+      listVaultItems().catch(() => []),
+      listTodoStates().catch(() => new Map())
     ])
     counts.value = {
       software: software.length,
@@ -35,7 +36,10 @@ onMounted(async () => {
       emails: emails.length,
       incomplete: accounts.filter((a) => a.register_status !== 'completed').length
     }
-    todos.value = deriveTodos({ software, accounts, emails, relations, secrets })
+    // 待办只来自用户主动发起的注册流程；已忽略/已完成的不再计入
+    todos.value = deriveTodos({ accounts, software }).filter(
+      (t) => !['completed', 'dismissed'].includes(todoStates.get(t.id) ?? 'pending')
+    )
   } catch {
     /* 未登录或无网络时保持空 */
   }

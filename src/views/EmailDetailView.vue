@@ -4,16 +4,22 @@ import AaSheet from '../components/AaSheet.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  RELATION_LABEL,
   USAGE_LABEL,
   VERIFICATION_LABEL,
-  bindEmailToSoftware,
+  createAccount,
   createSoftware,
   getEmail,
+  linkAccountEmail,
+  listAccountsWithoutEmail,
   listEmailAccounts,
   listSoftware,
+  relationPurposes,
   unlinkRelation,
+  type AccountRow,
   type EmailAccountLink,
   type EmailRow,
+  type RelationType,
   type SoftwareRow
 } from '../lib/api'
 
@@ -42,13 +48,24 @@ const boundSoftwareCount = computed(() => grouped.value.length)
 
 const dialog = ref(false)
 const busy = ref(false)
-const form = ref({ softwareId: '', nickname: '', loginMethod: '邮箱密码' })
+const form = ref({ softwareId: '', accountId: '', nickname: '', loginMethod: '邮箱密码' })
 const formError = ref('')
 /** 'pick' 选已有软件 / 'new' 就地新建（软件库为空时也能继续） */
 const bindMode = ref<'pick' | 'new'>('pick')
 const newSoftware = ref({ name: '', category: '' })
 const softwareLoading = ref(false)
 const softwareError = ref('')
+
+/** 选好软件后，列出该软件下尚未与该邮箱建立关系的账号 */
+const availableAccounts = ref<AccountRow[]>([])
+/** 该软件下已经和这个邮箱绑定的账号（用于拦截重复绑定） */
+const alreadyLinked = ref<EmailAccountLink[]>([])
+const accountsLoading = ref(false)
+/** 'existing' 关联已有账号 / 'create' 新建账号 */
+const accountMode = ref<'existing' | 'create'>('existing')
+const PURPOSES = Object.keys(RELATION_LABEL) as RelationType[]
+const purposeLabels = RELATION_LABEL
+const selectedPurposes = ref<RelationType[]>(['login_email'])
 
 function show(e: unknown) {
   snack.value = { show: true, text: friendlyError(e, '操作失败') }
@@ -80,9 +97,34 @@ async function loadSoftware() {
   }
 }
 
+async function loadAvailableAccounts() {
+  const softwareId = form.value.softwareId
+  availableAccounts.value = []
+  alreadyLinked.value = []
+  if (!softwareId) return
+  accountsLoading.value = true
+  try {
+    // 现查一次关系，避免用可能过期的缓存判断"是否已经关联过"
+    const freshLinks = await listEmailAccounts(id)
+    links.value = freshLinks
+    alreadyLinked.value = freshLinks.filter((l) => l.software?.id === softwareId)
+    availableAccounts.value = await listAccountsWithoutEmail(softwareId, id)
+    // 有可复用账号就默认选"关联已有"，否则默认新建
+    accountMode.value = availableAccounts.value.length ? 'existing' : 'create'
+    if (availableAccounts.value.length) form.value.accountId = availableAccounts.value[0].id
+  } catch (e) {
+    formError.value = friendlyError(e, '账号列表加载失败')
+  } finally {
+    accountsLoading.value = false
+  }
+}
+
 async function openBind() {
-  form.value = { softwareId: '', nickname: '', loginMethod: '邮箱密码' }
+  form.value = { softwareId: '', accountId: '', nickname: '', loginMethod: '邮箱密码' }
   newSoftware.value = { name: '', category: '' }
+  availableAccounts.value = []
+  alreadyLinked.value = []
+  selectedPurposes.value = ['login_email']
   formError.value = ''
   // 立即打开抽屉（响应优先），再根据软件列表决定模式：
   // 之前把"打开"放在 await 之后，网络一慢抽屉就迟迟不出现。
@@ -109,6 +151,19 @@ async function submitBind() {
     formError.value = '先选一个软件，或切到「新建软件」'
     return
   }
+  // 同一个软件下已经关联过：直接拦下，避免又建一个重复账号
+  if (alreadyLinked.value.length) {
+    formError.value = `这个邮箱已经关联过该软件下的账号「${alreadyLinked.value[0].account.nickname}」，无需重复关联`
+    return
+  }
+  if (!creating && accountMode.value === 'existing' && !form.value.accountId) {
+    formError.value = '先选一个账号，或切到「新建账号」'
+    return
+  }
+  if (!selectedPurposes.value.length) {
+    formError.value = '至少选一个用途'
+    return
+  }
   busy.value = true
   try {
     let targetId = form.value.softwareId
@@ -119,15 +174,28 @@ async function submitBind() {
       })
       targetId = created.id
       await loadSoftware()
+      accountMode.value = 'create'
     }
-    await bindEmailToSoftware(id, targetId, {
-      nickname: form.value.nickname,
-      loginMethod: form.value.loginMethod
-    })
-    // 先把列表刷新好再关弹窗：否则用户会看到"弹窗消失 → 白屏转圈"的闪断
+
+    let accountId = form.value.accountId
+    if (accountMode.value === 'create') {
+      // 新建账号：名称留空时用「软件名 账号」
+      const nickname =
+        form.value.nickname.trim() ||
+        `${softwareList.value.find((s) => s.id === targetId)?.name ?? '新'} 账号`
+      const acc = await createAccount(targetId, {
+        nickname,
+        login_method: form.value.loginMethod || '邮箱密码',
+        register_status: 'created',
+        usage_status: 'active'
+      })
+      accountId = acc.id
+    }
+
+    await linkAccountEmail(accountId, id, selectedPurposes.value)
     await load()
     dialog.value = false
-    snack.value = { show: true, text: '已绑定' }
+    snack.value = { show: true, text: accountMode.value === 'existing' ? '已关联（未新建账号）' : '已新建账号并关联' }
   } catch (e) {
     formError.value = friendlyError(e, '绑定失败')
   } finally {
@@ -246,9 +314,9 @@ onMounted(async () => {
 
     <AaSheet
       v-model="dialog"
-      title="把这个邮箱绑定到软件"
-      subtitle="选定软件后会新建一个账号并自动绑定；也可以在这里直接新建软件。"
-      submit-text="确认绑定"
+      title="把这个邮箱关联到软件账号"
+      subtitle="优先关联已有账号；只有确实没有时才新建。一条关系可以同时有多个用途。"
+      submit-text="确认关联"
       submit-test-id="email-bind-save"
       :busy="busy"
       @submit="submitBind"
@@ -258,10 +326,9 @@ onMounted(async () => {
         <a href="javascript:void 0" class="text-decoration-underline ms-1" @click="loadSoftware">重试</a>
       </v-alert>
 
-      <!-- 两种来源：选已有 / 就地新建，避免"软件库为空就卡死" -->
       <div class="aa-seg mb-3">
         <button type="button" :class="['aa-seg-btn', { active: bindMode === 'pick' }]" @click="bindMode = 'pick'">
-          选择已有软件
+          已有软件
         </button>
         <button type="button" :class="['aa-seg-btn', { active: bindMode === 'new' }]" @click="bindMode = 'new'">
           新建软件
@@ -271,7 +338,7 @@ onMounted(async () => {
       <div class="aa-form-grid">
         <template v-if="bindMode === 'pick'">
           <div class="aa-span-2">
-            <div class="aa-section-label">1. 绑定到哪个软件 <span class="aa-req">*</span></div>
+            <div class="aa-section-label">1. 软件 <span class="aa-req">*</span></div>
             <v-select
               v-model="form.softwareId"
               :label="softwareLoading ? '正在加载软件…' : '选择软件'"
@@ -280,8 +347,8 @@ onMounted(async () => {
               :loading="softwareLoading"
               hide-details="auto"
               data-testid="email-bind-software"
+              @update:model-value="loadAvailableAccounts"
             />
-
           </div>
         </template>
         <template v-else>
@@ -295,19 +362,78 @@ onMounted(async () => {
           </div>
         </template>
 
-        <div>
-          <div class="aa-section-label">2. 账号名称</div>
-          <v-text-field v-model="form.nickname" label="留空则用「软件名 账号」" hide-details="auto" data-testid="email-bind-nickname" />
+        <div class="aa-span-2">
+          <v-alert v-if="alreadyLinked.length" type="info" variant="tonal" density="compact" class="mb-2" data-testid="email-bind-already">
+            这个邮箱已经和该软件下的「{{ alreadyLinked[0].account.nickname }}」关联，无需重复关联。
+          </v-alert>
+          <div class="aa-section-label">2. 账号 <span class="aa-req">*</span></div>
+          <template v-if="availableAccounts.length">
+            <v-select
+              v-model="form.accountId"
+              label="选择该软件下已有的账号"
+              :items="availableAccounts.map((a) => ({ title: `${a.nickname}${a.username ? ' · ' + a.username : ''}`, value: a.id }))"
+              hide-details="auto"
+              data-testid="email-bind-account"
+              @update:model-value="accountMode = 'existing'"
+            />
+            <p class="aa-field-hint">
+              关联已有账号不会新建账号。要新增一个账号，点下面的「新建账号」。
+            </p>
+          </template>
+          <p v-else-if="accountsLoading" class="aa-field-hint">账号加载中…</p>
+          <p v-else class="aa-field-hint">该软件下还没有可关联的账号，将为你新建一个。</p>
+
+          <div class="d-flex mt-2" style="gap: 8px">
+            <v-btn
+              size="small"
+              :variant="accountMode === 'existing' && availableAccounts.length ? 'tonal' : 'text'"
+              :disabled="!availableAccounts.length"
+              @click="accountMode = 'existing'"
+            >
+              关联已有
+            </v-btn>
+            <v-btn size="small" :variant="accountMode === 'create' ? 'tonal' : 'text'" data-testid="email-bind-mode-create" @click="accountMode = 'create'">
+              新建账号
+            </v-btn>
+          </div>
         </div>
-        <div>
-          <div class="aa-section-label">登录方式</div>
-          <v-text-field v-model="form.loginMethod" label="登录方式" hide-details="auto" data-testid="email-bind-method" />
+
+        <template v-if="accountMode === 'create'">
+          <div>
+            <div class="aa-section-label">3. 账号名称</div>
+            <v-text-field v-model="form.nickname" label="留空则用「软件名 账号」" hide-details="auto" data-testid="email-bind-nickname" />
+          </div>
+          <div>
+            <div class="aa-section-label">登录方式</div>
+            <v-text-field v-model="form.loginMethod" label="登录方式" hide-details="auto" data-testid="email-bind-method" />
+          </div>
+        </template>
+
+        <div class="aa-span-2">
+          <div class="aa-section-label">4. 用途（可多选） <span class="aa-req">*</span></div>
+          <div class="aa-purpose-row">
+            <button
+              v-for="p in PURPOSES"
+              :key="p"
+              type="button"
+              :data-testid="`email-purpose-${p}`"
+              :class="['aa-purpose', { active: selectedPurposes.includes(p) }]"
+              @click="
+                selectedPurposes.includes(p)
+                  ? (selectedPurposes = selectedPurposes.filter((x) => x !== p))
+                  : selectedPurposes.push(p)
+              "
+            >
+              {{ purposeLabels[p] }}
+            </button>
+          </div>
+          <p class="aa-field-hint">用途描述"这个邮箱在该账号里扮演什么角色"，可以同时是登录和恢复。</p>
         </div>
       </div>
       <v-alert v-if="formError" type="error" variant="tonal" density="compact" class="mt-3">{{ formError }}</v-alert>
     </AaSheet>
 
-    <v-snackbar v-model="snack.show" :color="snack.text === '已绑定' ? 'success' : 'error'" timeout="2500">
+    <v-snackbar v-model="snack.show" :color="snack.text.startsWith('这个软件下已有账号') || snack.text === '已绑定' ? 'success' : 'error'" timeout="3500">
       {{ snack.text }}
     </v-snackbar>
   </div>
