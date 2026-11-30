@@ -1,3 +1,4 @@
+import { markFailed, markSynced, markSyncing } from './sync'
 import { supabase } from './supabase'
 import { VAULT_ITEM_LABEL } from './vaultApi'
 
@@ -91,6 +92,8 @@ export async function createEmail(input: {
     })
     .select()
     .single()
+  if (res.error) markFailed(res.error.message)
+  else markSynced()
   const row = unwrap(res) as EmailRow
   // 用户的第一个邮箱自动成为主邮箱（之后可随时更换）
   try {
@@ -271,6 +274,7 @@ export async function createAccount(
   const userId = userData.user?.id
   if (!userId) throw new Error('未登录')
 
+  markSyncing()
   const res = await supabase
     .from('accounts')
     .insert({
@@ -290,6 +294,8 @@ export async function createAccount(
     })
     .select()
     .single()
+  if (res.error) markFailed(res.error.message)
+  else markSynced()
   return unwrap(res) as AccountRow
 }
 
@@ -1353,3 +1359,99 @@ export async function applyEmailBatch(
   }
   return out
 }
+
+
+/* ---------------- 用户主动创建的任务（任务书 §8.1 A / §8.5） ---------------- */
+
+export type UserTodoStatus = 'pending' | 'completed' | 'snoozed' | 'dismissed'
+
+export interface UserTodoRow {
+  id: string
+  title: string
+  detail: string
+  action: string
+  done_when: string
+  target_type: 'none' | 'account' | 'software' | 'email'
+  target_id: string | null
+  target_field: string
+  route: string
+  status: UserTodoStatus
+  due_at: number | null
+  done_at: number | null
+  created_at: number
+  updated_at: number
+}
+
+export async function listUserTodos(activeOnly = false): Promise<UserTodoRow[]> {
+  let q = supabase.from('todos').select('*').order('created_at', { ascending: false })
+  if (activeOnly) q = q.in('status', ['pending', 'snoozed'])
+  const res = await q
+  return unwrap(res) as UserTodoRow[]
+}
+
+/**
+ * 新建任务。按「目标类型 + 目标 ID + 目标字段 + 活动状态」去重：
+ * 已有同目标的活动任务时不新建，返回 existed=true（任务书 §8.5）。
+ */
+export async function createUserTodo(input: {
+  title: string
+  detail?: string
+  action?: string
+  doneWhen?: string
+  targetType?: UserTodoRow['target_type']
+  targetId?: string | null
+  targetField?: string
+  route?: string
+  dueAt?: number | null
+}): Promise<{ todo: UserTodoRow; existed: boolean }> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const title = input.title.trim()
+  if (!title) throw new Error('任务名称不能为空')
+  const targetType = input.targetType ?? 'none'
+  const targetId = input.targetId || null
+  const targetField = (input.targetField ?? '').trim()
+
+  const dup = await supabase
+    .from('todos')
+    .select('*')
+    .eq('target_type', targetType)
+    .eq('target_field', targetField)
+    .in('status', ['pending', 'snoozed'])
+  if (dup.error) throw new Error(dup.error.message)
+  const same = (dup.data as UserTodoRow[] | null)?.find((r) => (r.target_id ?? null) === targetId)
+  if (same) return { todo: same, existed: true }
+
+  const t = now()
+  const res = await supabase
+    .from('todos')
+    .insert({
+      user_id: userId,
+      title,
+      detail: input.detail ?? '',
+      action: input.action ?? '',
+      done_when: input.doneWhen ?? '',
+      target_type: targetType,
+      target_id: targetId,
+      target_field: targetField,
+      route: input.route ?? '',
+      status: 'pending',
+      due_at: input.dueAt ?? null,
+      created_at: t,
+      updated_at: t
+    })
+    .select()
+    .single()
+  return { todo: unwrap(res) as UserTodoRow, existed: false }
+}
+
+export async function setUserTodoStatus(id: string, status: UserTodoStatus): Promise<void> {
+  const t = now()
+  const res = await supabase
+    .from('todos')
+    .update({ status, done_at: status === 'completed' ? t : null, updated_at: t })
+    .eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+

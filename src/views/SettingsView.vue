@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import { SYNC_LABEL, syncStatus } from '../lib/sync'
+import { computed } from 'vue'
 import AaSheet from '../components/AaSheet.vue'
 import { useRouter } from 'vue-router'
 import { hasConfig } from '../lib/supabase'
@@ -105,6 +107,32 @@ async function signOut() {
         </v-alert>
         <v-btn block variant="tonal" color="error" prepend-icon="mdi-logout" @click="signOut">退出登录</v-btn>
       </v-card-actions>
+    </v-card>
+
+    <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">同步</p>
+    <v-card class="mb-5">
+      <v-list>
+        <v-list-item
+          prepend-icon="mdi-cloud-sync-outline"
+          :title="SYNC_LABEL[syncStatus.state]"
+          :subtitle="syncStatus.state === 'failed'
+            ? syncStatus.message || '写入云端失败，请重试'
+            : syncStatus.at
+              ? '最近一次写入：' + new Date(syncStatus.at).toLocaleTimeString('zh-CN')
+              : '还没有发生过写入'"
+          :data-testid="'sync-state'"
+        >
+          <template #append>
+            <v-chip
+              size="small"
+              :class="syncStatus.state === 'failed' ? 'aa-chip-warn' : syncStatus.state === 'synced' ? 'aa-chip-ok' : 'aa-chip'"
+              :data-testid="'sync-state-chip'"
+            >
+              {{ SYNC_LABEL[syncStatus.state] }}
+            </v-chip>
+          </template>
+        </v-list-item>
+      </v-list>
     </v-card>
 
     <p class="text-caption font-weight-medium mb-2" style="color: var(--aa-text-2)">数据</p>

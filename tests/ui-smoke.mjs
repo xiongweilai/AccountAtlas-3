@@ -2828,6 +2828,81 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `tags?id=eq.${tagRow.id}`, { token })
   const batchLeft = await rest('GET', `software?select=id&id=eq.${bSwA.id}`, { token })
   check('批量测试数据已清理', batchLeft.data?.length === 0, `rows=${batchLeft.data?.length ?? '?'}`)
+
+  /* 35. 用户任务（含去重）与同步状态 */
+  console.log('\n35. 用户任务与同步状态')
+  await rest('DELETE', `todos?title=like.${encodeURIComponent('检查安全设置*')}`, { token })
+  await goto('#/todos')
+  await sleep(1800)
+  check('出现「新建任务」', await waitForTestId('todo-new', 15000))
+  await clickTestId('todo-new')
+  await sleep(800)
+  await setField('todo-title', '检查安全设置')
+  await setField('todo-action', '打开账号详情逐项核对')
+  await setField('todo-done-when', '三项安全检查都确认过')
+  check('保存任务', await clickTestId('todo-save'))
+  await sleep(2500)
+
+  const createdTodos = await waitForRest(
+    token,
+    `todos?select=id,title,status,target_type,target_field&title=eq.${encodeURIComponent('检查安全设置')}`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  check('用户任务已落库', createdTodos?.length === 1, `rows=${createdTodos?.length ?? '?'}`)
+  check('用户任务状态为待处理', createdTodos?.[0]?.status === 'pending', String(createdTodos?.[0]?.status))
+  check('任务出现在列表并标为自建', Boolean(await waitForTestId('todo-source-user', 15000)))
+  const userTodoText = String(await evaluate('document.body.innerText'))
+  check('任务展示具体行动', userTodoText.includes('打开账号详情逐项核对'), '')
+  check('任务展示完成条件', todoText.includes('完成条件'), '')
+
+  // 去重：再建一条同目标同字段的活动任务，应提示已存在且不新增
+  await clickTestId('todo-new')
+  await sleep(800)
+  await setField('todo-title', '检查安全设置（重复）')
+  await setField('todo-action', '重复创建')
+  check('再次保存', await clickTestId('todo-save'))
+  await sleep(2500)
+  const dupTodos = await rest('GET', `todos?select=id&target_type=eq.none&target_field=eq.manual&status=in.(pending,snoozed)`, { token })
+  check('同一目标不重复产生活动任务', dupTodos.data?.length === 1, `rows=${dupTodos.data?.length ?? '?'}`)
+  const dupSnack = String(await evaluate(`[...document.querySelectorAll('.v-snackbar')].map((s) => s.innerText).join(' | ')`))
+  check('重复创建时给出提示', dupSnack.includes('没有重复创建'), dupSnack.slice(0, 40))
+
+  // 完成：退出活动列表
+  await goto('#/')
+  await sleep(400)
+  await goto('#/todos')
+  await sleep(1800)
+  check('点「完成」', await clickTestId('todo-complete'))
+  const completed = await waitForRest(
+    token,
+    `todos?select=id,status,done_at&title=eq.${encodeURIComponent('检查安全设置')}`,
+    (rows) => rows?.[0]?.status === 'completed'
+  )
+  check('任务已标记完成', completed?.[0]?.status === 'completed', String(completed?.[0]?.status))
+  check('完成时间已记录', Boolean(completed?.[0]?.done_at))
+  check('完成后不再出现在活动列表', (await waitForText('没有待处理的事', 15000)) === true)
+
+  // 同步状态：新建一个邮箱后，设置页应显示"已同步到云端"
+  const syncEmail = 'sync-test@example.com'
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(syncEmail)}`, { token })
+  await goto('#/emails')
+  await sleep(1600)
+  await clickTestId('email-add')
+  await sleep(800)
+  await setField('email-address', syncEmail)
+  await clickTestId('email-save')
+  await sleep(2500)
+  await goto('#/settings')
+  await sleep(1800)
+  const syncText = String(await evaluate(`document.querySelector('[data-testid="sync-state-chip"]')?.innerText || ''`))
+  check('设置页显示已同步到云端', syncText.includes('已同步'), syncText)
+  const syncEmailRow = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent(syncEmail)}`, { token })
+  check('同步状态也对应真实落库', (syncEmailRow.data?.length ?? 0) >= 1, `rows=${syncEmailRow.data?.length ?? '?'}`)
+
+  await rest('DELETE', `todos?title=like.${encodeURIComponent('检查安全设置*')}`, { token })
+  await rest('DELETE', `emails?id=eq.${syncEmailRow.data?.[0]?.id}`, { token })
+  const todoLeft = await rest('GET', `todos?select=id&title=like.${encodeURIComponent('检查安全设置*')}`, { token })
+  check('用户任务测试数据已清理', todoLeft.data?.length === 0, `rows=${todoLeft.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */
