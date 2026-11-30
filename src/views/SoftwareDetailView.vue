@@ -8,10 +8,17 @@ import {
   REGISTER_LABEL,
   createAccount,
   deleteSoftware,
+  archiveGroup,
+  createGroup,
+  deleteGroup,
   getSoftware,
+  listGroups,
   getTemplate,
   listAccounts,
   listSoftwareEmails,
+  renameGroup,
+  reorderGroups,
+  setAccountGroup,
   toLines,
   type AccountRow,
   type EmailRow,
@@ -27,6 +34,30 @@ const id = String(route.params.id)
 const software = ref<SoftwareRow | null>(null)
 const template = ref<SoftwareTemplateRow | null>(null)
 const accounts = ref<AccountRow[]>([])
+const groups = ref<{ id: string; name: string; sort_order: number; archived_at?: number | null }[]>([])
+const groupOpen = ref(false)
+const groupBusy = ref(false)
+const groupName = ref('')
+const groupError = ref('')
+const renaming = ref<{ id: string; name: string } | null>(null)
+
+/** 按分组归类；未分组的归到 null 键 */
+const groupedAccounts = computed(() => {
+  const map = new Map<string | null, AccountRow[]>()
+  for (const a of accounts.value) {
+    const key = (a.group_id ?? null) as string | null
+    if (!map.has(key)) map.set(key, [])
+    map.get(key)!.push(a)
+  }
+  // 空分组也要显示：否则刚建完分组会"看不见"，也没法管理
+  const ordered: { key: string | null; name: string; items: AccountRow[] }[] = []
+  for (const g of groups.value) {
+    ordered.push({ key: g.id, name: g.name, items: map.get(g.id) ?? [] })
+  }
+  const ungrouped = map.get(null) ?? []
+  if (ungrouped.length || ordered.length === 0) ordered.push({ key: null, name: '未分组', items: ungrouped })
+  return ordered
+})
 const softwareEmails = ref<{ email: EmailRow; count: number }[]>([])
 const loading = ref(true)
 const dialog = ref(false)
@@ -39,11 +70,84 @@ const form = ref({
   username: '',
   login_method: '',
   register_status: 'not_planned' as RegisterStatus,
-  usage_status: 'active' as 'active' | 'paused' | 'invalid' | 'archived'
+  usage_status: 'active' as 'active' | 'paused' | 'invalid' | 'archived',
+  group_id: ''
 })
 
 const completed = computed(() => accounts.value.filter((a) => a.register_status === 'completed').length)
 const incomplete = computed(() => accounts.value.length - completed.value)
+
+async function submitGroup() {
+  groupError.value = ''
+  const name = groupName.value.trim()
+  if (!name) {
+    groupError.value = '分组名称不能为空'
+    return
+  }
+  groupBusy.value = true
+  try {
+    if (renaming.value) await renameGroup(renaming.value.id, name)
+    else await createGroup(id, name)
+    groupOpen.value = false
+    groupName.value = ''
+    renaming.value = null
+    await load()
+  } catch (e) {
+    groupError.value = friendlyError(e, '保存失败')
+  } finally {
+    groupBusy.value = false
+  }
+}
+
+function openNewGroup() {
+  renaming.value = null
+  groupName.value = ''
+  groupError.value = ''
+  groupOpen.value = true
+}
+
+function openRenameGroup(g: { id: string; name: string }) {
+  renaming.value = { id: g.id, name: g.name }
+  groupName.value = g.name
+  groupError.value = ''
+  groupOpen.value = true
+}
+
+async function removeGroup(g: { id: string; name: string }) {
+  if (!window.confirm(`删除分组「${g.name}」？组内账号不会被删除，会回到「未分组」。`)) return
+  try {
+    await deleteGroup(g.id)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+async function moveGroup(key: string | null, dir: -1 | 1) {
+  if (!key) return
+  const ids = groups.value.map((g) => g.id)
+  const i = ids.indexOf(key)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= ids.length) return
+  const next = [...ids]
+  next[i] = ids[j]
+  next[j] = ids[i]
+  try {
+    await reorderGroups(next)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+async function toggleArchiveGroup(g: { id: string; name: string; archived_at?: number | null }) {
+  try {
+    await archiveGroup(g.id, !g.archived_at)
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
 
 async function load() {
   loading.value = true
@@ -52,6 +156,7 @@ async function load() {
     // 从模板创建时，把当时的注册引导一并带回来展示（模板被删也不影响主流程）
     template.value = software.value?.template_id ? await getTemplate(software.value.template_id) : null
     accounts.value = await listAccounts(id)
+    groups.value = await listGroups(id).catch(() => [])
     softwareEmails.value = await listSoftwareEmails(id)
   } catch (e) {
     show(e)
@@ -65,7 +170,7 @@ function show(e: unknown) {
 }
 
 function openAdd() {
-  form.value = { nickname: '', username: '', login_method: '', register_status: 'not_planned', usage_status: 'active' }
+  form.value = { nickname: '', username: '', login_method: '', register_status: 'not_planned', usage_status: 'active', group_id: '' }
   error.value = ''
   dialog.value = true
 }
@@ -79,6 +184,7 @@ async function submit() {
   busy.value = true
   try {
     const row = await createAccount(id, form.value)
+    if (form.value.group_id) await setAccountGroup(row.id, form.value.group_id)
     dialog.value = false
     await load()
     router.push(`/accounts/${row.id}`)
@@ -197,12 +303,45 @@ onMounted(load)
       <div class="d-flex align-center mb-2">
         <h2 class="aa-h2">我的账号</h2>
         <v-spacer />
-        <span class="aa-subtitle">按最近编辑排序</span>
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-folder-plus-outline" data-testid="group-new" @click="openNewGroup">
+          新建分组
+        </v-btn>
       </div>
 
-      <v-card v-if="accounts.length" class="mb-4">
-        <v-list>
-          <template v-for="(a, i) in accounts" :key="a.id">
+      <template v-if="accounts.length">
+        <v-card v-for="group in groupedAccounts" :key="group.key ?? 'ungrouped'" class="mb-4">
+          <div class="d-flex align-center px-4 pt-3 pb-1">
+            <v-icon :icon="group.key ? 'mdi-folder-outline' : 'mdi-folder-open-outline'" size="18" class="me-2" style="color: var(--aa-text-2)" />
+            <span class="text-body-2 font-weight-medium" :data-testid="group.key ? `group-title-${group.key}` : 'group-title-ungrouped'">
+              {{ group.name }}
+            </span>
+            <v-chip size="x-small" class="aa-chip ms-2">{{ group.items.length }}</v-chip>
+            <v-spacer />
+            <template v-if="group.key">
+              <v-btn
+                size="x-small"
+                variant="text"
+                :data-testid="`group-up-${group.key}`"
+                :disabled="groups.findIndex((x) => x.id === group.key) === 0"
+                @click="moveGroup(group.key, -1)"
+              >
+                上移
+              </v-btn>
+              <v-btn
+                size="x-small"
+                variant="text"
+                :data-testid="`group-down-${group.key}`"
+                :disabled="groups.findIndex((x) => x.id === group.key) === groups.length - 1"
+                @click="moveGroup(group.key, 1)"
+              >
+                下移
+              </v-btn>
+              <v-btn size="x-small" variant="text" :data-testid="`group-rename-${group.key}`" @click="openRenameGroup({ id: group.key, name: group.name })">重命名</v-btn>
+              <v-btn size="x-small" variant="text" color="error" :data-testid="`group-delete-${group.key}`" @click="removeGroup({ id: group.key, name: group.name })">删除</v-btn>
+            </template>
+          </div>
+          <v-list density="compact">
+          <template v-for="(a, i) in group.items" :key="a.id">
             <v-list-item @click="router.push(`/accounts/${a.id}`)">
               <template #prepend>
                 <v-avatar size="40" color="var(--aa-surface-2)">
@@ -221,10 +360,11 @@ onMounted(load)
                 <v-icon icon="mdi-chevron-right" size="18" color="var(--aa-text-3)" class="ms-2" />
               </template>
             </v-list-item>
-            <v-divider v-if="i < accounts.length - 1" class="ms-16" />
+            <v-divider v-if="i < group.items.length - 1" class="ms-16" />
           </template>
-        </v-list>
-      </v-card>
+          </v-list>
+        </v-card>
+      </template>
 
       <v-card v-else class="mb-4">
         <div class="aa-empty">
@@ -307,6 +447,16 @@ onMounted(load)
             hide-details="auto"
           />
         </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">4. 分组（可留空）</div>
+          <v-select
+            v-model="form.group_id"
+            :items="[{ title: '未分组', value: '' }, ...groups.map((g) => ({ title: g.name, value: g.id }))]"
+            label="归到哪个分组"
+            hide-details="auto"
+            data-testid="account-group"
+          />
+        </div>
         <div v-if="software?.signup_url" class="aa-span-2">
           <v-btn block variant="tonal" prepend-icon="mdi-open-in-new" @click="openSignup">
             还没注册？去官网注册（完成后回来选「已完成」）
@@ -314,6 +464,19 @@ onMounted(load)
         </div>
       </div>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+    </AaSheet>
+
+    <AaSheet
+      v-model="groupOpen"
+      :title="renaming ? '重命名分组' : '新建分组'"
+      subtitle="分组是平级的，不能嵌套；一个账号只能属于一个分组。"
+      submit-text="保存"
+      submit-test-id="group-save"
+      :busy="groupBusy"
+      @submit="submitGroup"
+    >
+      <v-text-field v-model="groupName" label="分组名称（例如：个人 / 工作 / 备用）" hide-details="auto" data-testid="group-name" />
+      <v-alert v-if="groupError" type="error" variant="tonal" density="compact" class="mt-3">{{ groupError }}</v-alert>
     </AaSheet>
 
     <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>

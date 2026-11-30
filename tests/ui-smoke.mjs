@@ -1401,7 +1401,7 @@ async function main() {
   await goto('#/')
   await sleep(400)
   await goto('#/emails')
-  await sleep(1600)
+  await waitForText('cascade2@example.com', 20000)
   const clickedEmailDelete = await evaluate(`(() => {
     const row = [...document.querySelectorAll('.v-list-item')]
       .find((r) => (r.innerText || '').includes('cascade2@example.com'))
@@ -2187,7 +2187,9 @@ for (let i = 0; i < 30; i++) {
   const hubAccId = hubAcc?.[0]?.id
   if (hubAccId) {
     await evaluate('window.confirm = () => true')
-    check('点解绑', await clickTestId(`email-unbind-${hubAccId}`))
+    const unbindReady = await waitForTestId(`email-unbind-${hubAccId}`, 15000)
+    check('解绑按钮已渲染', unbindReady)
+    check('点解绑', unbindReady && (await clickTestId(`email-unbind-${hubAccId}`)))
     await sleep(2000)
     // 解绑是软删除：行还在，但 deleted_at 被置上——查"行数变 0"是错的
     const afterUnbind = await waitForRest(
@@ -2429,6 +2431,87 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `emails?id=eq.${pmEA.id}`, { token })
   const eAGone = await rest('GET', `emails?select=id&id=eq.${pmEA.id}&deleted_at=is.null`, { token })
   check('主邮箱与角色测试数据已清理', eAGone.data?.length === 0, `rows=${eAGone.data?.length ?? '?'}`)
+
+  /* 31. 软件账号分组：平级、单归属、删组不删号 */
+  console.log('\n31. 分组')
+  const grpSoftware = '分组测试软件'
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(grpSoftware)}`, { token })
+  const grpSw = (
+    await rest('POST', 'software', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, name: grpSoftware, category: '', official_url: '', signup_url: '', intro: '', note: '', tags: [],
+        created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const grpAcc = (
+    await rest('POST', 'accounts', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, software_id: grpSw.id, nickname: '分组账号', username: '', login_method: '', purpose: 'personal',
+        register_status: 'created', usage_status: 'active', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  check('准备软件与账号', Boolean(grpSw?.id && grpAcc?.id))
+
+  await goto(`#/software/${grpSw.id}`)
+  await sleep(2200)
+  check('出现「新建分组」入口', await waitForTestId('group-new', 15000))
+  check('打开新建分组', await clickTestId('group-new'))
+  await sleep(800)
+  await setField('group-name', '个人')
+  check('保存分组', await clickTestId('group-save'))
+  await sleep(2000)
+
+  const groupsRows = await waitForRest(
+    token,
+    `software_groups?select=id,name,sort_order&software_id=eq.${grpSw.id}`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  const grpId = groupsRows?.[0]?.id
+  check('分组已落库', Boolean(grpId), String(grpId).slice(0, 8))
+  check('页面显示分组标题', await waitForTestId(`group-title-${grpId}`, 15000))
+  check('未分组区仍在', await waitForTestId('group-title-ungrouped', 15000))
+
+  await rest('PATCH', `accounts?id=eq.${grpAcc.id}`, { token, body: { group_id: grpId, updated_at: Date.now() } })
+  const groupedRow = await rest('GET', `accounts?select=id,group_id&id=eq.${grpAcc.id}`, { token })
+  check('账号已归入分组', groupedRow.data?.[0]?.group_id === grpId, String(groupedRow.data?.[0]?.group_id).slice(0, 8))
+
+  // 排序：再建一个分组，用上移按钮调整顺序
+  await clickTestId('group-new')
+  await sleep(700)
+  await setField('group-name', '工作')
+  await clickTestId('group-save')
+  await sleep(1800)
+  const twoGroups = await waitForRest(
+    token,
+    `software_groups?select=id,name,sort_order&software_id=eq.${grpSw.id}&order=sort_order.asc`,
+    (rows) => Array.isArray(rows) && rows.length === 2
+  )
+  check('两个分组已就绪', twoGroups?.length === 2, (twoGroups ?? []).map((g) => g.name).join('/'))
+  const secondId = twoGroups?.[1]?.id
+  check('上移按钮已渲染', await waitForTestId(`group-up-${secondId}`, 15000))
+  check('点「上移」', await clickTestId(`group-up-${secondId}`))
+  const reordered = await waitForRest(
+    token,
+    `software_groups?select=id,name,sort_order&software_id=eq.${grpSw.id}&order=sort_order.asc`,
+    (rows) => Array.isArray(rows) && rows[0]?.id === secondId
+  )
+  check('上移后顺序已改变', reordered?.[0]?.id === secondId, (reordered ?? []).map((g) => g.name).join('/'))
+
+  const cols = await rest('GET', 'software_groups?select=*&limit=1', { token })
+  check('分组表没有嵌套字段', Array.isArray(cols.data) && !('parent_id' in (cols.data[0] ?? {})), Object.keys(cols.data?.[0] ?? {}).join(','))
+
+  await rest('DELETE', `software_groups?id=eq.${grpId}`, { token })
+  const afterDel = await rest('GET', `accounts?select=id,group_id&id=eq.${grpAcc.id}`, { token })
+  check('删组后账号仍在', afterDel.data?.length === 1)
+  check('删组后账号回到未分组', afterDel.data?.[0]?.group_id === null, String(afterDel.data?.[0]?.group_id))
+  const groupsLeft = await rest('GET', `software_groups?select=id&id=eq.${grpId}`, { token })
+  check('分组已删除', groupsLeft.data?.length === 0, `rows=${groupsLeft.data?.length ?? '?'}`)
+
+  await rest('DELETE', `software_groups?software_id=eq.${grpSw.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${grpAcc.id}`, { token })
+  await rest('DELETE', `software?id=eq.${grpSw.id}`, { token })
+  const grpLeft = await rest('GET', `software?select=id&id=eq.${grpSw.id}`, { token })
+  check('分组测试数据已清理', grpLeft.data?.length === 0, `rows=${grpLeft.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */

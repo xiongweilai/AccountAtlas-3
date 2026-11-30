@@ -19,6 +19,8 @@ import {
   listAccountEmails,
   listEmails,
   listLoginMethods,
+  listGroups,
+  setAccountGroup,
   listTagLinks,
   listTags,
   linkTag,
@@ -69,12 +71,14 @@ const busy = ref(false)
 const error = ref('')
 const snack = ref({ show: false, text: '' })
 
+const groups = ref<{ id: string; name: string }[]>([])
 const form = ref({
   nickname: '',
   username: '',
   login_method: '',
   register_status: 'not_planned' as AccountRow['register_status'],
   usage_status: 'active' as AccountRow['usage_status'],
+  group_id: '' as string,
   note: ''
 })
 
@@ -90,6 +94,7 @@ async function load() {
     tags.value = await listTags()
     tagLinks.value = await listTagLinks('account', id)
     loginMethods.value = await listLoginMethods(id)
+    if (account.value) groups.value = await listGroups(account.value.software_id).catch(() => [])
   } catch (e) {
     show(e)
   } finally {
@@ -109,6 +114,7 @@ function openEdit() {
     login_method: account.value.login_method,
     register_status: account.value.register_status,
     usage_status: account.value.usage_status,
+    group_id: account.value.group_id ?? '',
     note: account.value.note
   }
   error.value = ''
@@ -123,7 +129,11 @@ async function submit() {
   }
   busy.value = true
   try {
-    await updateAccount(id, form.value)
+    // 分组单独更新：它不在 updateAccount 的字段里
+    await setAccountGroup(id, form.value.group_id || null)
+    const { group_id, ...patch } = form.value
+    void group_id
+    await updateAccount(id, patch)
     dialog.value = false
     await load()
   } catch (e) {
@@ -429,7 +439,17 @@ onMounted(load)
           />
         </div>
         <div class="aa-span-2">
-          <div class="aa-section-label">4. 备注</div>
+          <div class="aa-section-label">4. 分组</div>
+          <v-select
+            v-model="form.group_id"
+            :items="[{ title: '未分组', value: '' }, ...groups.map((g) => ({ title: g.name, value: g.id }))]"
+            label="归到哪个分组"
+            hide-details="auto"
+            data-testid="account-edit-group"
+          />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">5. 备注</div>
           <v-textarea v-model="form.note" label="服务器、区服或其它说明" rows="3" hide-details="auto" />
         </div>
       </div>

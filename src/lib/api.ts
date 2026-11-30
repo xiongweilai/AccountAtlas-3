@@ -190,6 +190,8 @@ export type AccountUsage = 'active' | 'paused' | 'invalid' | 'archived'
 export interface AccountRow {
   id: string
   software_id: string
+  /** 所属分组；null 表示未分组 */
+  group_id?: string | null
   nickname: string
   display_name: string
   username: string
@@ -945,5 +947,101 @@ export async function setPrimaryEmail(emailId: string): Promise<void> {
   if (check.error) throw new Error(check.error.message)
   if (!check.data) throw new Error('这个邮箱不存在或已被删除，不能设为主邮箱')
   const res = await supabase.from('profiles').update({ primary_email_id: emailId }).eq('id', userId)
+  if (res.error) throw new Error(res.error.message)
+}
+
+
+/* ---------------- 软件账号分组（任务书 §4） ---------------- */
+
+export interface SoftwareGroupRow {
+  id: string
+  software_id: string
+  name: string
+  sort_order: number
+  archived_at: number | null
+  created_at: number
+  updated_at: number
+}
+
+export async function listGroups(softwareId: string, includeArchived = false): Promise<SoftwareGroupRow[]> {
+  let q = supabase.from('software_groups').select('*').eq('software_id', softwareId).order('sort_order', { ascending: true })
+  if (!includeArchived) q = q.is('archived_at', null)
+  const res = await q
+  return unwrap(res) as SoftwareGroupRow[]
+}
+
+export async function createGroup(softwareId: string, name: string): Promise<SoftwareGroupRow> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('分组名称不能为空')
+  // 新分组排到最后
+  const existing = await listGroups(softwareId, true)
+  const maxOrder = existing.reduce((m, g) => Math.max(m, g.sort_order ?? 0), 0)
+  const t = now()
+  const res = await supabase
+    .from('software_groups')
+    .insert({
+      user_id: userId,
+      software_id: softwareId,
+      name: trimmed,
+      sort_order: maxOrder + 10,
+      created_at: t,
+      updated_at: t
+    })
+    .select()
+    .single()
+  return unwrap(res) as SoftwareGroupRow
+}
+
+export async function renameGroup(id: string, name: string): Promise<void> {
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('分组名称不能为空')
+  const res = await supabase.from('software_groups').update({ name: trimmed, updated_at: now() }).eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+/** 归档/取消归档：不影响账号，只是从日常分组列表里收起 */
+export async function archiveGroup(id: string, archived: boolean): Promise<void> {
+  const t = now()
+  const res = await supabase
+    .from('software_groups')
+    .update({ archived_at: archived ? t : null, updated_at: t })
+    .eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+/**
+ * 删除分组：先把组内账号置为未分组，再删组。
+ * 绝不能因为删组而删掉账号（任务书 §4.1）。
+ */
+export async function deleteGroup(id: string): Promise<void> {
+  const cleared = await supabase
+    .from('accounts')
+    .update({ group_id: null, updated_at: now() })
+    .eq('group_id', id)
+  if (cleared.error) throw new Error(cleared.error.message)
+  const res = await supabase.from('software_groups').delete().eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
+export async function reorderGroups(ids: string[]): Promise<void> {
+  const t = now()
+  for (let i = 0; i < ids.length; i++) {
+    const res = await supabase
+      .from('software_groups')
+      .update({ sort_order: (i + 1) * 10, updated_at: t })
+      .eq('id', ids[i])
+    if (res.error) throw new Error(res.error.message)
+  }
+}
+
+/** 把账号放进某个分组；传 null 表示移出分组 */
+export async function setAccountGroup(accountId: string, groupId: string | null): Promise<void> {
+  const res = await supabase
+    .from('accounts')
+    .update({ group_id: groupId, updated_at: now() })
+    .eq('id', accountId)
   if (res.error) throw new Error(res.error.message)
 }
