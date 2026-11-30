@@ -7,6 +7,7 @@ import {
   RELATION_LABEL,
   USAGE_LABEL,
   VERIFICATION_LABEL,
+  applyEmailBatch,
   createAccount,
   createSoftware,
   EMAIL_ROLE_PRESETS,
@@ -14,6 +15,8 @@ import {
   getPrimaryEmailId,
   linkAccountEmail,
   listAccountsWithoutEmail,
+  listAllAccounts,
+  planEmailBatch,
   listEmailAccounts,
   listSoftware,
   normalizeRoles,
@@ -22,6 +25,8 @@ import {
   unlinkRelation,
   updateEmailRoles,
   type AccountRow,
+  type BatchPlanItem,
+  type BatchResultItem,
   type EmailAccountLink,
   type EmailRow,
   type RelationType,
@@ -77,6 +82,17 @@ function show(e: unknown) {
 }
 
 const primaryId = ref<string | null>(null)
+
+/* 批量关联 */
+const batchOpen = ref(false)
+const batchStep = ref<'pick' | 'preview' | 'done'>('pick')
+const batchBusy = ref(false)
+const batchError = ref('')
+const batchPlan = ref<BatchPlanItem[]>([])
+const batchSelected = ref<string[]>([])
+const batchPurposes = ref<RelationType[]>(['login_email'])
+const batchResults = ref<BatchResultItem[]>([])
+const batchTotal = computed(() => batchSelected.value.length)
 const rolesOpen = ref(false)
 const roleDraft = ref<string[]>([])
 const customRole = ref('')
@@ -178,6 +194,92 @@ async function loadAvailableAccounts() {
     formError.value = friendlyError(e, '账号列表加载失败')
   } finally {
     accountsLoading.value = false
+  }
+}
+
+async function openBatch() {
+  batchStep.value = 'pick'
+  batchError.value = ''
+  batchResults.value = []
+  batchSelected.value = []
+  batchPurposes.value = ['login_email']
+  batchOpen.value = true
+  batchBusy.value = true
+  try {
+    const accounts = await listAllAccounts()
+    batchPlan.value = await planEmailBatch(id, accounts.map((a) => a.id), batchPurposes.value)
+    batchSelected.value = batchPlan.value.filter((p) => p.status === 'new').map((p) => p.accountId)
+  } catch (e) {
+    batchError.value = friendlyError(e, '候选账号加载失败')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function toggleBatchAccount(accountId: string) {
+  batchSelected.value = batchSelected.value.includes(accountId)
+    ? batchSelected.value.filter((x) => x !== accountId)
+    : [...batchSelected.value, accountId]
+}
+
+async function toPreview() {
+  batchError.value = ''
+  if (!batchSelected.value.length) {
+    batchError.value = '先选至少一个账号'
+    return
+  }
+  if (!batchPurposes.value.length) {
+    batchError.value = '至少选一个用途'
+    return
+  }
+  batchBusy.value = true
+  try {
+    batchPlan.value = await planEmailBatch(id, batchSelected.value, batchPurposes.value)
+    batchStep.value = 'preview'
+  } catch (e) {
+    batchError.value = friendlyError(e, '预览失败')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function runBatch() {
+  batchBusy.value = true
+  batchError.value = ''
+  try {
+    batchResults.value = await applyEmailBatch(id, batchPlan.value)
+    batchStep.value = 'done'
+    await load()
+  } catch (e) {
+    batchError.value = friendlyError(e, '执行失败')
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function retryFailedBatch() {
+  const failed = batchResults.value.filter((r) => r.outcome === 'failed')
+  if (!failed.length) return
+  batchBusy.value = true
+  try {
+    const items = failed.map((r) => {
+      const plan = batchPlan.value.find((p) => p.accountId === r.accountId)
+      return {
+        accountId: r.accountId,
+        nickname: r.nickname,
+        purposes: plan?.purposes ?? batchPurposes.value,
+        status: plan?.status ?? ('new' as const)
+      }
+    })
+    const retried = await applyEmailBatch(id, items)
+    // 用重试结果替换对应项，未重试的保留
+    const map = new Map(retried.map((r) => [r.accountId, r]))
+    batchResults.value = batchResults.value.map((r) => map.get(r.accountId) ?? r)
+    await load()
+  } catch (e) {
+    batchError.value = friendlyError(e, '重试失败')
+  } finally {
+    batchBusy.value = false
   }
 }
 
@@ -316,6 +418,16 @@ onMounted(async () => {
       >
         绑定软件
       </v-btn>
+      <v-btn
+        block
+        variant="text"
+        prepend-icon="mdi-format-list-checks"
+        class="mt-2"
+        data-testid="email-batch-open"
+        @click="openBatch"
+      >
+        批量关联账号
+      </v-btn>
     </header>
 
     <v-card v-if="loading">
@@ -405,6 +517,111 @@ onMounted(async () => {
         </div>
       </v-card>
     </template>
+
+    <AaSheet
+      v-model="batchOpen"
+      :title="batchStep === 'pick' ? '批量关联账号' : batchStep === 'preview' ? '确认要执行的操作' : '执行结果'"
+      :subtitle="batchStep === 'pick' ? '从已有账号里多选，一次建立多条关系；预览确认后才执行。' : '部分失败不影响其他项，失败项可以单独重试。'"
+      :submit-text="batchStep === 'pick' ? '预览' : batchStep === 'preview' ? '确认执行' : '完成'"
+      submit-test-id="batch-submit"
+      :busy="batchBusy"
+      @submit="batchStep === 'pick' ? toPreview() : batchStep === 'preview' ? runBatch() : (batchOpen = false)"
+    >
+      <template v-if="batchStep === 'pick'">
+        <div class="aa-section-label">1. 用途（对本次选中的账号统一生效）</div>
+        <div class="aa-purpose-row mb-3">
+          <button
+            v-for="p in PURPOSES"
+            :key="p"
+            type="button"
+            :data-testid="`batch-purpose-${p}`"
+            :class="['aa-purpose', { active: batchPurposes.includes(p) }]"
+            @click="
+              batchPurposes.includes(p)
+                ? (batchPurposes = batchPurposes.filter((x) => x !== p))
+                : batchPurposes.push(p)
+            "
+          >
+            {{ purposeLabels[p] }}
+          </button>
+        </div>
+
+        <div class="aa-section-label">2. 选择账号（已关联的会显示为「已存在」）</div>
+        <p v-if="batchBusy" class="aa-field-hint">加载中…</p>
+        <p v-else-if="!batchPlan.length" class="aa-field-hint">还没有可选的账号，请先在软件里创建账号。</p>
+        <div v-else class="aa-batch-list">
+          <button
+            v-for="item in batchPlan"
+            :key="item.accountId"
+            type="button"
+            :class="['aa-batch-row', { disabled: item.status !== 'new', selected: batchSelected.includes(item.accountId) }]"
+            :data-testid="`batch-option-${item.accountId}`"
+            :disabled="item.status !== 'new'"
+            @click="toggleBatchAccount(item.accountId)"
+          >
+            <v-icon
+              :icon="batchSelected.includes(item.accountId) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
+              size="20"
+            />
+            <span class="flex-grow-1 text-start">
+              <span class="text-body-2">{{ item.nickname }}</span>
+              <span class="aa-field-hint ms-2">{{ item.softwareName }}{{ item.username ? ' · ' + item.username : '' }}</span>
+            </span>
+            <v-chip v-if="item.status === 'exists'" size="x-small" class="aa-chip">已存在</v-chip>
+            <v-chip v-else-if="item.status === 'invalid'" size="x-small" class="aa-chip-warn">不可用</v-chip>
+          </button>
+        </div>
+        <p class="aa-field-hint mt-2">已选 {{ batchTotal }} 个</p>
+      </template>
+
+      <template v-else-if="batchStep === 'preview'">
+        <div class="aa-batch-summary mb-3">
+          <span class="aa-chip-ok">新增 {{ batchPlan.filter((p) => p.status === 'new').length }}</span>
+          <span class="aa-chip">已存在 {{ batchPlan.filter((p) => p.status === 'exists').length }}</span>
+          <span class="aa-chip-warn">不可执行 {{ batchPlan.filter((p) => p.status === 'invalid').length }}</span>
+        </div>
+        <div class="aa-batch-list">
+          <div v-for="item in batchPlan" :key="item.accountId" class="aa-batch-row" :data-testid="`batch-preview-${item.accountId}`">
+            <span class="flex-grow-1">
+              <span class="text-body-2">{{ item.nickname }}</span>
+              <span class="aa-field-hint ms-2">{{ item.softwareName }}</span>
+            </span>
+            <span class="aa-field-hint">{{ item.status === 'new' ? '将新建' : item.status === 'exists' ? '已存在' : '不可执行' }}</span>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="aa-batch-summary mb-3">
+          <span class="aa-chip-ok">成功 {{ batchResults.filter((r) => r.outcome === 'created' || r.outcome === 'merged').length }}</span>
+          <span class="aa-chip-warn">失败 {{ batchResults.filter((r) => r.outcome === 'failed').length }}</span>
+          <span class="aa-chip">跳过 {{ batchResults.filter((r) => r.outcome === 'skipped').length }}</span>
+        </div>
+        <div class="aa-batch-list">
+          <div v-for="r in batchResults" :key="r.accountId" class="aa-batch-row" :data-testid="`batch-result-${r.accountId}`">
+            <span class="flex-grow-1">
+              <span class="text-body-2">{{ r.nickname }}</span>
+              <span v-if="r.error" class="aa-field-hint ms-2">{{ r.error }}</span>
+            </span>
+            <span class="aa-field-hint">
+              {{ r.outcome === 'created' ? '已新增' : r.outcome === 'merged' ? '已合并用途' : r.outcome === 'skipped' ? '已跳过' : '失败' }}
+            </span>
+          </div>
+        </div>
+        <v-btn
+          v-if="batchResults.some((r) => r.outcome === 'failed')"
+          variant="tonal"
+          class="mt-3"
+          data-testid="batch-retry"
+          :loading="batchBusy"
+          @click="retryFailedBatch"
+        >
+          重试失败项
+        </v-btn>
+      </template>
+
+      <v-alert v-if="batchError" type="error" variant="tonal" density="compact" class="mt-3">{{ batchError }}</v-alert>
+    </AaSheet>
 
     <AaSheet
       v-model="rolesOpen"

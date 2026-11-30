@@ -404,6 +404,14 @@ export async function createTag(name: string, color = 'blue'): Promise<TagRow> {
   return res.data as TagRow
 }
 
+/** 标签改名：只改标签本身，不影响任何账号与关联（任务书 §4.2） */
+export async function renameTag(id: string, name: string): Promise<void> {
+  const trimmed = name.trim()
+  if (!trimmed) throw new Error('标签名称不能为空')
+  const res = await supabase.from('tags').update({ name: trimmed, updated_at: now() }).eq('id', id)
+  if (res.error) throw new Error(res.error.message)
+}
+
 export async function deleteTag(id: string): Promise<void> {
   const res = await supabase.from('tags').delete().eq('id', id)
   if (res.error) throw new Error(res.error.message)
@@ -1226,4 +1234,122 @@ export async function convertRegistrationTask(
     if (createdAccountId) await supabase.from('accounts').delete().eq('id', createdAccountId)
     throw e
   }
+}
+
+
+/* ---------------- 批量建立关系（任务书 §6.6 / §13） ---------------- */
+
+export type BatchItemStatus = 'new' | 'exists' | 'invalid'
+
+export interface BatchPlanItem {
+  accountId: string
+  nickname: string
+  softwareName: string
+  username: string
+  /** 计划建立的用途 */
+  purposes: RelationType[]
+  status: BatchItemStatus
+  reason: string
+}
+
+/**
+ * 预览：算出每个候选账号会「新增关系 / 已存在合并用途 / 无法执行」。
+ * 不做任何写操作——用户确认后才执行（任务书 §13）。
+ */
+export async function planEmailBatch(
+  emailId: string,
+  accountIds: string[],
+  purposes: RelationType[]
+): Promise<BatchPlanItem[]> {
+  if (!accountIds.length) return []
+  const [accounts, software, rels] = await Promise.all([
+    listAllAccounts(),
+    listSoftware(),
+    supabase
+      .from('relations')
+      .select('*')
+      .eq('target_type', 'email')
+      .eq('target_id', emailId)
+      .is('deleted_at', null)
+      .then((r) => unwrap(r) as RelationRow[])
+  ])
+  const byId = new Map(accounts.map((a) => [a.id, a]))
+  const swName = new Map(software.map((s) => [s.id, s.name]))
+  const linked = new Map<string, RelationRow>()
+  for (const r of rels) {
+    if (r.source_type === 'account') linked.set(r.source_id, r)
+  }
+
+  return accountIds.map((accountId) => {
+    const acc = byId.get(accountId)
+    if (!acc) {
+      return {
+        accountId,
+        nickname: '（已删除）',
+        softwareName: '',
+        username: '',
+        purposes,
+        status: 'invalid' as BatchItemStatus,
+        reason: '账号不存在或已删除'
+      }
+    }
+    const base = {
+      accountId,
+      nickname: acc.nickname,
+      softwareName: swName.get(acc.software_id) ?? '未知软件',
+      username: acc.username,
+      purposes
+    }
+    if (linked.has(accountId)) {
+      const existing = relationPurposes(linked.get(accountId)!)
+      const merged = [...new Set([...existing, ...purposes])]
+      return {
+        ...base,
+        status: 'exists' as BatchItemStatus,
+        reason: merged.length === existing.length ? '已经关联，用途无变化' : `已关联，将新增用途：${merged.filter((x) => !existing.includes(x)).join('、')}`
+      }
+    }
+    return { ...base, status: 'new' as BatchItemStatus, reason: '将新建关联' }
+  })
+}
+
+export interface BatchResultItem {
+  accountId: string
+  nickname: string
+  outcome: 'created' | 'merged' | 'skipped' | 'failed'
+  error?: string
+}
+
+/**
+ * 执行批量关联。逐条独立处理：单条失败不影响其他条（部分成功）。
+ * 已存在的关系只合并用途，不会新建重复关系；重试只补失败项。
+ */
+export async function applyEmailBatch(
+  emailId: string,
+  items: { accountId: string; nickname: string; purposes: RelationType[]; status: BatchItemStatus }[]
+): Promise<BatchResultItem[]> {
+  const out: BatchResultItem[] = []
+  for (const item of items) {
+    if (item.status === 'invalid') {
+      out.push({ accountId: item.accountId, nickname: item.nickname, outcome: 'skipped', error: '账号不可用' })
+      continue
+    }
+    try {
+      if (item.status === 'exists') {
+        await linkAccountEmail(item.accountId, emailId, item.purposes)
+        out.push({ accountId: item.accountId, nickname: item.nickname, outcome: 'merged' })
+      } else {
+        await linkAccountEmail(item.accountId, emailId, item.purposes)
+        out.push({ accountId: item.accountId, nickname: item.nickname, outcome: 'created' })
+      }
+    } catch (e) {
+      out.push({
+        accountId: item.accountId,
+        nickname: item.nickname,
+        outcome: 'failed',
+        error: e instanceof Error ? e.message : '未知错误'
+      })
+    }
+  }
+  return out
 }

@@ -2702,6 +2702,132 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `emails?id=eq.${arcEm.id}`, { token })
   const arcLeft = await rest('GET', `software?select=id&id=eq.${arcSw.id}`, { token })
   check('归档测试数据已清理', arcLeft.data?.length === 0, `rows=${arcLeft.data?.length ?? '?'}`)
+
+  /* 34. 批量建立关系（预览 → 确认 → 执行 → 汇报）与标签改名 */
+  console.log('\n34. 批量关联与标签改名')
+  const batchEmail = 'batch-test@example.com'
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(batchEmail)}`, { token })
+  for (const nm of ['批量软件甲', '批量软件乙']) {
+    await rest('DELETE', `software?name=eq.${encodeURIComponent(nm)}`, { token })
+  }
+  const mkSw = async (nm) =>
+    (
+      await rest('POST', 'software', {
+        token, prefer: 'return=representation',
+        body: { user_id: uid, name: nm, category: '', official_url: '', signup_url: '', intro: '', note: '', tags: [],
+          created_at: Date.now(), updated_at: Date.now(), version: 1 }
+      })
+    ).data[0]
+  const mkAcc = async (swId, nickname) =>
+    (
+      await rest('POST', 'accounts', {
+        token, prefer: 'return=representation',
+        body: { user_id: uid, software_id: swId, nickname, username: '', login_method: '', purpose: 'personal',
+          register_status: 'created', usage_status: 'active', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+      })
+    ).data[0]
+
+  const bSwA = await mkSw('批量软件甲')
+  const bSwB = await mkSw('批量软件乙')
+  const bEm = (
+    await rest('POST', 'emails', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, address: batchEmail, provider: '', purpose: [], roles: [], verification_status: 'unverified',
+        usage_status: 'active', twofa_status: 'unknown', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const bAcc1 = await mkAcc(bSwA.id, '批量账号一')
+  const bAcc2 = await mkAcc(bSwB.id, '批量账号二')
+  const bAcc3 = await mkAcc(bSwB.id, '批量账号三')
+  // 预先建立一条关系，用来验证"已存在"分支
+  await rest('POST', 'relations', {
+    token, prefer: 'return=representation',
+    body: { user_id: uid, source_type: 'account', source_id: bAcc3.id, target_type: 'email', target_id: bEm.id,
+      relation_type: 'login_email', purposes: ['login_email'], is_primary: false, note: '',
+      created_at: Date.now(), updated_at: Date.now() }
+  })
+  check('准备批量测试数据', Boolean(bSwA?.id && bSwB?.id && bEm?.id && bAcc1?.id && bAcc2?.id && bAcc3?.id))
+
+  await goto(`#/emails/${bEm.id}`)
+  await sleep(2200)
+  check('出现「批量关联账号」入口', await waitForTestId('email-batch-open', 15000))
+  await clickTestId('email-batch-open')
+  await sleep(1500)
+  check('批量抽屉列出候选账号', await waitForTestId(`batch-option-${bAcc1.id}`, 15000))
+  check('已关联的账号标为已存在', Boolean(await evaluate(`Boolean(document.querySelector('[data-testid="batch-option-${bAcc3.id}"] .aa-chip'))`)))
+
+  // 抽屉打开时默认全选未关联账号：先清空，再精确选两个
+  await evaluate(`(() => { document.querySelectorAll('.aa-batch-row.selected').forEach((el) => el.click()); return true })()`)
+  await sleep(600)
+  check(
+    '可以清空预选',
+    (await evaluate(`document.querySelectorAll('.aa-batch-row.selected').length`)) === 0
+  )
+
+  // 逐个勾选：每次校验是否真的选中，必要时重试（避免瞬时丢事件）
+  for (const target of [bAcc1, bAcc2]) {
+    for (let i = 0; i < 6; i++) {
+      const on = await evaluate(`document.querySelector('[data-testid="batch-option-${target.id}"]')?.classList.contains('selected')`)
+      if (on) break
+      await evaluate(`document.querySelector('[data-testid="batch-option-${target.id}"]')?.click()`)
+      await sleep(400)
+    }
+  }
+  await sleep(400)
+  const selectedCount = await evaluate(`document.querySelectorAll('.aa-batch-row.selected').length`)
+  check('勾选后选中 2 个账号', selectedCount === 2, `selected=${selectedCount}`)
+  check('预览', await clickTestId('batch-submit'))
+  await sleep(1500)
+  const previewText = String(await evaluate(`document.querySelector('.aa-sheet')?.innerText || ''`))
+  check('预览显示新增数量', /新增\s*2/.test(previewText), previewText.slice(0, 120))
+  check('预览显示已存在数量', /已存在\s*\d/.test(previewText), '')
+
+  check('确认执行', await clickTestId('batch-submit'))
+  const reachedResult = await waitForText('执行结果', 25000)
+  check('执行后进入结果页', reachedResult, String(await evaluate(`document.querySelector('.aa-sheet')?.innerText || ''`)).slice(0, 120))
+  const doneText = String(await evaluate(`document.querySelector('.aa-sheet')?.innerText || ''`))
+  check('汇报显示成功数量', /成功\s*2/.test(doneText), doneText.slice(0, 160))
+
+  const batchRels = await waitForRest(
+    token,
+    `relations?select=id,source_id,deleted_at&target_id=eq.${bEm.id}&target_type=eq.email`,
+    (rows) => Array.isArray(rows) && rows.filter((r) => r.deleted_at === null).length === 3
+  )
+  check('批量后共 3 条有效关系', (batchRels ?? []).filter((r) => r.deleted_at === null).length === 3, `rows=${(batchRels ?? []).length}`)
+
+  // 标签改名
+  const tagName = '批量标签原'
+  const tagNew = '批量标签新'
+  await rest('DELETE', `tags?name=eq.${encodeURIComponent(tagName)}`, { token })
+  await rest('DELETE', `tags?name=eq.${encodeURIComponent(tagNew)}`, { token })
+  const tagRow = (
+    await rest('POST', 'tags', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, name: tagName, color: 'blue', created_at: Date.now(), updated_at: Date.now() }
+    })
+  ).data[0]
+  check('准备标签', Boolean(tagRow?.id))
+  await goto('#/tags')
+  await sleep(1800)
+  check('出现改名入口', await waitForTestId(`tag-rename-${tagRow.id}`, 15000))
+  await clickTestId(`tag-rename-${tagRow.id}`)
+  await sleep(800)
+  await setField('tag-rename-input', tagNew)
+  check('保存改名', await clickTestId('tag-rename-save'))
+  const renamed = await waitForRest(token, `tags?select=name&id=eq.${tagRow.id}`, (rows) => rows?.[0]?.name === tagNew)
+  check('标签改名已落库', renamed?.[0]?.name === tagNew, String(renamed?.[0]?.name))
+
+  // 清理
+  await rest('DELETE', `relations?target_id=eq.${bEm.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${bAcc1.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${bAcc2.id}`, { token })
+  await rest('DELETE', `accounts?id=eq.${bAcc3.id}`, { token })
+  await rest('DELETE', `software?id=eq.${bSwA.id}`, { token })
+  await rest('DELETE', `software?id=eq.${bSwB.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${bEm.id}`, { token })
+  await rest('DELETE', `tags?id=eq.${tagRow.id}`, { token })
+  const batchLeft = await rest('GET', `software?select=id&id=eq.${bSwA.id}`, { token })
+  check('批量测试数据已清理', batchLeft.data?.length === 0, `rows=${batchLeft.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */

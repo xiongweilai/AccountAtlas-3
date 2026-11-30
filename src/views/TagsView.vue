@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createTag, deleteTag, listTags, type TagRow } from '../lib/api'
+import { createTag, deleteTag, listTags, renameTag, type TagRow } from '../lib/api'
 
 const router = useRouter()
 const tags = ref<TagRow[]>([])
 const name = ref('')
 const busy = ref(false)
 const error = ref('')
+const renameOpen = ref(false)
+const renaming = ref<TagRow | null>(null)
+const renameValue = ref('')
+const renameBusy = ref(false)
 
 async function load() {
   try {
@@ -33,6 +38,32 @@ async function add() {
     error.value = friendlyError(e, '创建失败')
   } finally {
     busy.value = false
+  }
+}
+
+function openRename(tag: TagRow) {
+  renaming.value = tag
+  renameOpen.value = true
+  renameValue.value = tag.name
+  error.value = ''
+}
+
+async function submitRename() {
+  if (!renaming.value) return
+  if (!renameValue.value.trim()) {
+    error.value = '标签名不能为空'
+    return
+  }
+  renameBusy.value = true
+  try {
+    await renameTag(renaming.value.id, renameValue.value)
+    renameOpen.value = false
+    renaming.value = null
+    await load()
+  } catch (e) {
+    error.value = friendlyError(e, '改名失败')
+  } finally {
+    renameBusy.value = false
   }
 }
 
@@ -77,6 +108,7 @@ onMounted(load)
             </template>
             <v-list-item-title>{{ t.name }}</v-list-item-title>
             <template #append>
+              <v-btn size="small" variant="text" color="primary" :data-testid="`tag-rename-${t.id}`" @click="openRename(t)">改名</v-btn>
               <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" @click="remove(t)"  aria-label="删除" />
             </template>
           </v-list-item>
@@ -92,5 +124,16 @@ onMounted(load)
         <div class="aa-empty-desc">先建几个，比如「工作」「备用」「客户」。</div>
       </div>
     </v-card>
+    <AaSheet
+      v-model="renameOpen"
+      title="标签改名"
+      subtitle="改名只影响标签本身，已关联的账号不受影响。"
+      submit-text="保存"
+      submit-test-id="tag-rename-save"
+      :busy="renameBusy"
+      @submit="submitRename"
+    >
+      <v-text-field v-model="renameValue" label="标签名称" hide-details="auto" data-testid="tag-rename-input" />
+    </AaSheet>
   </div>
 </template>
