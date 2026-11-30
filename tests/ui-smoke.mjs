@@ -2512,6 +2512,88 @@ for (let i = 0; i < 30; i++) {
   await rest('DELETE', `software?id=eq.${grpSw.id}`, { token })
   const grpLeft = await rest('GET', `software?select=id&id=eq.${grpSw.id}`, { token })
   check('分组测试数据已清理', grpLeft.data?.length === 0, `rows=${grpLeft.data?.length ?? '?'}`)
+
+  /* 32. 注册任务两阶段转换 */
+  console.log('\n32. 注册任务与转换')
+  const regSoftware = '注册流程软件'
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(regSoftware)}`, { token })
+  const regSw = (
+    await rest('POST', 'software', {
+      token, prefer: 'return=representation',
+      body: { user_id: uid, name: regSoftware, category: '', official_url: '', signup_url: '', intro: '', note: '', tags: [],
+        created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  check('准备注册目标软件', Boolean(regSw?.id))
+
+  await goto(`#/software/${regSw.id}`)
+  await sleep(2200)
+  check('出现「新建注册任务」', await waitForTestId('task-new', 15000))
+  await clickTestId('task-new')
+  await sleep(800)
+  await setField('task-nickname', '注册任务甲')
+  check('创建注册任务', await clickTestId('task-save'))
+  await sleep(2200)
+
+  const regTasks = await waitForRest(
+    token,
+    `registration_tasks?select=id,status,planned_nickname&software_id=eq.${regSw.id}`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  const regTask = regTasks?.[0]
+  check('注册任务已落库', Boolean(regTask?.id), String(regTask?.id).slice(0, 8))
+  check('注册任务初始状态是未开始', regTask?.status === 'not_started', String(regTask?.status))
+
+  const accsBefore = await rest('GET', `accounts?select=id&software_id=eq.${regSw.id}`, { token })
+  check('创建注册任务没有自动建账号', accsBefore.data?.length === 0, `rows=${accsBefore.data?.length ?? '?'}`)
+
+  await rest('PATCH', `registration_tasks?id=eq.${regTask.id}`, { token, body: { status: 'ready_to_convert', updated_at: Date.now() } })
+  await goto('#/software')
+  await sleep(400)
+  await goto(`#/software/${regSw.id}`)
+  await sleep(2200)
+  check('出现转换为正式账号入口', await waitForTestId(`task-convert-${regTask.id}`, 15000))
+  await clickTestId(`task-convert-${regTask.id}`)
+  await sleep(900)
+  check('转换确认抽屉已打开', await waitForTestId('convert-save', 15000))
+  check('确认转换', await clickTestId('convert-save'))
+  await sleep(3000)
+
+  const accsAfter = await waitForRest(
+    token,
+    `accounts?select=id,nickname&software_id=eq.${regSw.id}`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  check('转换后恰好创建 1 个账号', accsAfter?.length === 1, `rows=${accsAfter?.length ?? '?'}`)
+  const convertedAccId = accsAfter?.[0]?.id
+  const taskAfter = await rest('GET', `registration_tasks?select=id,status,converted_account_id,converted_at&id=eq.${regTask.id}`, { token })
+  check('任务状态已标记为已转换', taskAfter.data?.[0]?.status === 'converted', String(taskAfter.data?.[0]?.status))
+  check('任务记录了转换后的账号', taskAfter.data?.[0]?.converted_account_id === convertedAccId)
+
+  const secrets = await rest('GET', `vault_items?select=id&owner_id=eq.${convertedAccId}`, { token })
+  check('转换不自动创建保险库记录', secrets.data?.length === 0, `rows=${secrets.data?.length ?? '?'}`)
+
+  await rest('PATCH', `registration_tasks?id=eq.${regTask.id}`, { token, body: { status: 'ready_to_convert', updated_at: Date.now() } })
+  await goto('#/software')
+  await sleep(400)
+  await goto(`#/software/${regSw.id}`)
+  await sleep(2200)
+  if (await waitForTestId(`task-convert-${regTask.id}`, 8000)) {
+    await clickTestId(`task-convert-${regTask.id}`)
+    await sleep(900)
+    await clickTestId('convert-save')
+    await sleep(3000)
+  }
+  const accsTwice = await rest('GET', `accounts?select=id&software_id=eq.${regSw.id}`, { token })
+  check('重复转换不会重复建号', accsTwice.data?.length === 1, `rows=${accsTwice.data?.length ?? '?'}`)
+  const taskTwice = await rest('GET', `registration_tasks?select=converted_account_id&id=eq.${regTask.id}`, { token })
+  check('重复转换仍指向同一个账号', taskTwice.data?.[0]?.converted_account_id === convertedAccId)
+
+  await rest('DELETE', `registration_tasks?id=eq.${regTask.id}`, { token })
+  await rest('DELETE', `accounts?software_id=eq.${regSw.id}`, { token })
+  await rest('DELETE', `software?id=eq.${regSw.id}`, { token })
+  const regLeft = await rest('GET', `software?select=id&id=eq.${regSw.id}`, { token })
+  check('注册任务测试数据已清理', regLeft.data?.length === 0, `rows=${regLeft.data?.length ?? '?'}`)
 }
 
 /* ---------------- 收尾 ---------------- */

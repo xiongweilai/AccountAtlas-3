@@ -1045,3 +1045,170 @@ export async function setAccountGroup(accountId: string, groupId: string | null)
     .eq('id', accountId)
   if (res.error) throw new Error(res.error.message)
 }
+
+
+/* ---------------- 注册任务（任务书 §7） ---------------- */
+
+export type RegistrationStatus =
+  | 'not_started'
+  | 'preparing'
+  | 'registering'
+  | 'verifying'
+  | 'failed'
+  | 'cancelled'
+  | 'ready_to_convert'
+  | 'converted'
+
+export const REGISTRATION_STATUS_LABEL: Record<RegistrationStatus, string> = {
+  not_started: '未开始',
+  preparing: '准备中',
+  registering: '注册中',
+  verifying: '待验证',
+  failed: '注册失败',
+  cancelled: '已取消',
+  ready_to_convert: '待转换',
+  converted: '已转换'
+}
+
+export interface RegistrationTaskRow {
+  id: string
+  software_id: string
+  planned_email_id: string | null
+  planned_nickname: string
+  planned_username: string
+  status: RegistrationStatus
+  steps: string[]
+  progress: number
+  note: string
+  converted_account_id: string | null
+  converted_at: number | null
+  created_at: number
+  updated_at: number
+}
+
+export async function listRegistrationTasks(softwareId: string): Promise<RegistrationTaskRow[]> {
+  const res = await supabase
+    .from('registration_tasks')
+    .select('*')
+    .eq('software_id', softwareId)
+    .order('created_at', { ascending: false })
+  return unwrap(res) as RegistrationTaskRow[]
+}
+
+/** 只创建注册任务本身——不会建账号、不会建密码（任务书 §7.1） */
+export async function createRegistrationTask(
+  softwareId: string,
+  input: { nickname?: string; username?: string; emailId?: string; note?: string } = {}
+): Promise<RegistrationTaskRow> {
+  const { data: userData } = await supabase.auth.getUser()
+  const userId = userData.user?.id
+  if (!userId) throw new Error('未登录')
+  const t = now()
+  const res = await supabase
+    .from('registration_tasks')
+    .insert({
+      user_id: userId,
+      software_id: softwareId,
+      planned_email_id: input.emailId || null,
+      planned_nickname: (input.nickname ?? '').trim(),
+      planned_username: (input.username ?? '').trim(),
+      status: 'not_started',
+      steps: [],
+      progress: 0,
+      note: input.note ?? '',
+      created_at: t,
+      updated_at: t
+    })
+    .select()
+    .single()
+  return unwrap(res) as RegistrationTaskRow
+}
+
+export async function updateRegistrationTask(
+  taskId: string,
+  patch: Partial<Pick<RegistrationTaskRow, 'planned_nickname' | 'planned_username' | 'planned_email_id' | 'status' | 'note' | 'progress'>>
+): Promise<void> {
+  const res = await supabase
+    .from('registration_tasks')
+    .update({ ...patch, updated_at: now() })
+    .eq('id', taskId)
+  if (res.error) throw new Error(res.error.message)
+}
+
+export interface ConvertResult {
+  accountId: string
+  /** true 表示任务之前已经转换过，本次直接返回原账号，没有新建 */
+  reused: boolean
+}
+
+/**
+ * 第二阶段：把注册任务转换为正式账号（任务书 §7.3 / §7.4）。
+ *
+ * 一致性：任一步失败都会补偿——删掉本次新建的账号与关系，任务状态不动，
+ * 用户可以重试，不会留下半成品。
+ * 幂等：任务已转换过就直接返回原账号，绝不重复建。
+ * 边界：只建账号 + 按确认建邮箱关系；不会碰保险库、不会建软件目录。
+ */
+export async function convertRegistrationTask(
+  taskId: string,
+  opts: {
+    nickname?: string
+    username?: string
+    emailId?: string
+    groupId?: string | null
+    existingAccountId?: string
+  } = {}
+): Promise<ConvertResult> {
+  const { data: taskData, error } = await supabase.from('registration_tasks').select('*').eq('id', taskId).maybeSingle()
+  if (error) throw new Error(error.message)
+  const task = taskData as RegistrationTaskRow | null
+  if (!task) throw new Error('注册任务不存在')
+
+  if (task.converted_account_id) return { accountId: task.converted_account_id, reused: true }
+
+  let accountId = opts.existingAccountId ?? ''
+  let createdAccountId = ''
+  let linkedEmailId = ''
+  try {
+    if (!accountId) {
+      const acc = await createAccount(task.software_id, {
+        nickname: (opts.nickname ?? task.planned_nickname ?? '').trim() || '新账号',
+        username: (opts.username ?? task.planned_username ?? '').trim(),
+        login_method: '',
+        register_status: 'created',
+        usage_status: 'active'
+      })
+      accountId = acc.id
+      createdAccountId = acc.id
+    }
+    const emailId = opts.emailId ?? task.planned_email_id ?? ''
+    if (emailId) {
+      await linkAccountEmail(accountId, emailId, ['login_email'])
+      linkedEmailId = emailId
+    }
+    if (opts.groupId) await setAccountGroup(accountId, opts.groupId)
+
+    const t = now()
+    const upd = await supabase
+      .from('registration_tasks')
+      .update({ status: 'converted', converted_account_id: accountId, converted_at: t, updated_at: t })
+      .eq('id', taskId)
+    if (upd.error) throw new Error(upd.error.message)
+    return { accountId, reused: false }
+  } catch (e) {
+    // 补偿：把这次新建的东西撤掉，绝不留下半成品
+    if (linkedEmailId) {
+      const rel = await supabase
+        .from('relations')
+        .select('id')
+        .eq('source_id', accountId)
+        .eq('target_type', 'email')
+        .eq('target_id', linkedEmailId)
+        .is('deleted_at', null)
+        .maybeSingle()
+      if (rel.data) await supabase.from('relations').delete().eq('id', (rel.data as { id: string }).id)
+    }
+    if (createdAccountId) await supabase.from('accounts').delete().eq('id', createdAccountId)
+    throw e
+  }
+}

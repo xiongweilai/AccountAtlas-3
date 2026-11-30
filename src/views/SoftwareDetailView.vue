@@ -5,6 +5,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ACCOUNT_USAGE_LABEL,
+  REGISTRATION_STATUS_LABEL,
+  convertRegistrationTask,
+  createRegistrationTask,
+  listRegistrationTasks,
+  updateRegistrationTask,
+  type RegistrationStatus,
+  type RegistrationTaskRow,
   REGISTER_LABEL,
   createAccount,
   deleteSoftware,
@@ -35,6 +42,18 @@ const software = ref<SoftwareRow | null>(null)
 const template = ref<SoftwareTemplateRow | null>(null)
 const accounts = ref<AccountRow[]>([])
 const groups = ref<{ id: string; name: string; sort_order: number; archived_at?: number | null }[]>([])
+/* 注册任务 */
+const tasks = ref<RegistrationTaskRow[]>([])
+const taskOpen = ref(false)
+const taskBusy = ref(false)
+const taskError = ref('')
+const taskForm = ref({ nickname: '', username: '', emailId: '', note: '' })
+const convertOpen = ref(false)
+const convertBusy = ref(false)
+const convertError = ref('')
+const convertTask = ref<RegistrationTaskRow | null>(null)
+const convertForm = ref({ nickname: '', username: '', emailId: '', groupId: '' })
+
 const groupOpen = ref(false)
 const groupBusy = ref(false)
 const groupName = ref('')
@@ -76,6 +95,73 @@ const form = ref({
 
 const completed = computed(() => accounts.value.filter((a) => a.register_status === 'completed').length)
 const incomplete = computed(() => accounts.value.length - completed.value)
+
+async function openNewTask() {
+  taskForm.value = { nickname: '', username: '', emailId: '', note: '' }
+  taskError.value = ''
+  taskOpen.value = true
+}
+
+async function submitTask() {
+  taskError.value = ''
+  taskBusy.value = true
+  try {
+    await createRegistrationTask(id, {
+      nickname: taskForm.value.nickname,
+      username: taskForm.value.username,
+      emailId: taskForm.value.emailId || undefined,
+      note: taskForm.value.note
+    })
+    taskOpen.value = false
+    await load()
+  } catch (e) {
+    taskError.value = friendlyError(e, '创建失败')
+  } finally {
+    taskBusy.value = false
+  }
+}
+
+async function setTaskStatus(task: RegistrationTaskRow, status: RegistrationStatus) {
+  try {
+    await updateRegistrationTask(task.id, { status })
+    await load()
+  } catch (e) {
+    show(e)
+  }
+}
+
+function openConvert(task: RegistrationTaskRow) {
+  convertTask.value = task
+  convertForm.value = {
+    nickname: task.planned_nickname,
+    username: task.planned_username,
+    emailId: task.planned_email_id ?? '',
+    groupId: ''
+  }
+  convertError.value = ''
+  convertOpen.value = true
+}
+
+async function submitConvert() {
+  if (!convertTask.value) return
+  convertError.value = ''
+  convertBusy.value = true
+  try {
+    await convertRegistrationTask(convertTask.value.id, {
+      nickname: convertForm.value.nickname,
+      username: convertForm.value.username,
+      emailId: convertForm.value.emailId || undefined,
+      groupId: convertForm.value.groupId || null
+    })
+    convertOpen.value = false
+    await load()
+    snack.value = { show: true, text: '已转换为正式账号' }
+  } catch (e) {
+    convertError.value = friendlyError(e, '转换失败，可重试')
+  } finally {
+    convertBusy.value = false
+  }
+}
 
 async function submitGroup() {
   groupError.value = ''
@@ -158,6 +244,7 @@ async function load() {
     accounts.value = await listAccounts(id)
     groups.value = await listGroups(id).catch(() => [])
     softwareEmails.value = await listSoftwareEmails(id)
+    tasks.value = await listRegistrationTasks(id).catch(() => [])
   } catch (e) {
     show(e)
   } finally {
@@ -299,6 +386,77 @@ onMounted(load)
           <div class="aa-big-label">待完善</div>
         </v-card>
       </div>
+
+      <div class="d-flex align-center mb-2 mt-2">
+        <h2 class="aa-h2">注册任务</h2>
+        <v-spacer />
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-clipboard-plus-outline" data-testid="task-new" @click="openNewTask">
+          新建注册任务
+        </v-btn>
+      </div>
+      <v-card class="mb-4">
+        <v-list v-if="tasks.length" density="compact">
+          <template v-for="(task, i) in tasks" :key="task.id">
+            <v-list-item>
+              <v-list-item-title data-testid="task-title">
+                {{ task.planned_nickname || '未命名注册任务' }}
+              </v-list-item-title>
+              <v-list-item-subtitle>
+                {{ REGISTRATION_STATUS_LABEL[task.status] }}
+                <template v-if="task.planned_username"> · {{ task.planned_username }}</template>
+                <template v-if="task.converted_at"> · 已于 {{ new Date(task.converted_at).toLocaleDateString('zh-CN') }} 转换</template>
+              </v-list-item-subtitle>
+              <template #append>
+                <v-select
+                  v-if="task.status !== 'converted'"
+                  :model-value="task.status"
+                  :items="[
+                    { title: '未开始', value: 'not_started' },
+                    { title: '准备中', value: 'preparing' },
+                    { title: '注册中', value: 'registering' },
+                    { title: '待验证', value: 'verifying' },
+                    { title: '注册失败', value: 'failed' },
+                    { title: '已取消', value: 'cancelled' },
+                    { title: '待转换', value: 'ready_to_convert' }
+                  ]"
+                  density="compact"
+                  variant="plain"
+                  hide-details
+                  class="me-2"
+                  style="max-width: 130px"
+                  :data-testid="`task-status-${task.id}`"
+                  @update:model-value="setTaskStatus(task, $event)"
+                />
+                <v-btn
+                  v-if="task.status !== 'converted'"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  :data-testid="`task-convert-${task.id}`"
+                  @click="openConvert(task)"
+                >
+                  转换为正式账号
+                </v-btn>
+                <v-btn
+                  v-else
+                  size="small"
+                  variant="text"
+                  :data-testid="`task-open-account-${task.id}`"
+                  @click="router.push(`/accounts/${task.converted_account_id}`)"
+                >
+                  查看账号
+                </v-btn>
+              </template>
+            </v-list-item>
+            <v-divider v-if="i < tasks.length - 1" class="ms-4" />
+          </template>
+        </v-list>
+        <div v-else class="aa-empty py-6">
+          <div class="aa-empty-icon"><v-icon icon="mdi-clipboard-outline" size="24" /></div>
+          <div class="aa-empty-title">注册任务与正式账号是分开的</div>
+          <div class="aa-empty-desc">准备注册时先建一条注册任务，确认注册成功后再转换为正式账号——过程记录会保留。</div>
+        </div>
+      </v-card>
 
       <div class="d-flex align-center mb-2">
         <h2 class="aa-h2">我的账号</h2>
@@ -477,6 +635,84 @@ onMounted(load)
     >
       <v-text-field v-model="groupName" label="分组名称（例如：个人 / 工作 / 备用）" hide-details="auto" data-testid="group-name" />
       <v-alert v-if="groupError" type="error" variant="tonal" density="compact" class="mt-3">{{ groupError }}</v-alert>
+    </AaSheet>
+
+    <AaSheet
+      v-model="taskOpen"
+      title="新建注册任务"
+      subtitle="这一步只记录「准备注册什么」，不会创建任何正式账号。"
+      submit-text="创建任务"
+      submit-test-id="task-save"
+      :busy="taskBusy"
+      @submit="submitTask"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">预计账号名称</div>
+          <v-text-field v-model="taskForm.nickname" label="例如：工作号" hide-details="auto" data-testid="task-nickname" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">预计登录标识</div>
+          <v-text-field v-model="taskForm.username" label="例如：me@example.com" hide-details="auto" data-testid="task-username" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">计划使用的邮箱</div>
+          <v-select
+            v-model="taskForm.emailId"
+            :items="[{ title: '暂不指定', value: '' }, ...softwareEmails.map((e) => ({ title: e.address, value: e.id }))]"
+            label="选择邮箱"
+            hide-details="auto"
+            data-testid="task-email"
+          />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">备注</div>
+          <v-textarea v-model="taskForm.note" label="注册前要准备什么" rows="2" hide-details="auto" data-testid="task-note" />
+        </div>
+      </div>
+      <v-alert v-if="taskError" type="error" variant="tonal" density="compact" class="mt-3">{{ taskError }}</v-alert>
+    </AaSheet>
+
+    <AaSheet
+      v-model="convertOpen"
+      title="确认为正式账号"
+      subtitle="确认后才会创建正式账号，并把这条注册任务标记为已转换。重复确认不会重复建号。"
+      submit-text="确认转换"
+      submit-test-id="convert-save"
+      :busy="convertBusy"
+      @submit="submitConvert"
+    >
+      <div class="aa-form-grid">
+        <div>
+          <div class="aa-section-label">账号名称 <span class="aa-req">*</span></div>
+          <v-text-field v-model="convertForm.nickname" label="账号名称" hide-details="auto" data-testid="convert-nickname" />
+        </div>
+        <div>
+          <div class="aa-section-label">登录标识</div>
+          <v-text-field v-model="convertForm.username" label="登录标识" hide-details="auto" data-testid="convert-username" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">关联邮箱</div>
+          <v-select
+            v-model="convertForm.emailId"
+            :items="[{ title: '暂不关联', value: '' }, ...softwareEmails.map((e) => ({ title: e.address, value: e.id }))]"
+            label="选择邮箱"
+            hide-details="auto"
+            data-testid="convert-email"
+          />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">分组</div>
+          <v-select
+            v-model="convertForm.groupId"
+            :items="[{ title: '未分组', value: '' }, ...groups.map((g) => ({ title: g.name, value: g.id }))]"
+            label="归到哪个分组"
+            hide-details="auto"
+            data-testid="convert-group"
+          />
+        </div>
+      </div>
+      <v-alert v-if="convertError" type="error" variant="tonal" density="compact" class="mt-3">{{ convertError }}</v-alert>
     </AaSheet>
 
     <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>

@@ -35,7 +35,7 @@
 | — | **回收站**（软删除的软件/账号/邮箱/**保险库条目**可查看、恢复、彻底删除；恢复账号或邮箱时把当初级联软删的关系一并带回，登录方式也恢复；彻底删除连带清除关系/登录方式/标签关联） | `npm run test:ui` 第 19 节（账号）与第 10 节（密文条目，含"恢复后密文未变"断言） | 已实现 |
 | — | **保险库页面返回时刷新列表**（此前 `ready` 为真就跳过 `init()`，在回收站恢复的条目回到保险库看不见） | `npm run test:ui` 第 10 节 | 已修复 |
 | — | **修改安全口令**（只重新包裹 DEK、换新盐，已加密条目无需重写；恢复密钥仍有效；旧口令立即失效） | `npm run test:ui` 第 10 节：改口令 → 锁定 → 旧口令被拒 → 新口令解锁且条目可解密 | 已实现 |
-| — | **Schema 漂移守卫**（解析 `supabase/migrations/*.sql` 的表与列：正向核对线上库每列都存在；反向核对代码依赖的关键列确实由迁移创建；已实测在缺 `0002` 时会失败） | `npm run test:schema` → 46/46 | 已实现 |
+| — | **Schema 漂移守卫**（解析 `supabase/migrations/*.sql` 的表与列：正向核对线上库每列都存在；反向核对代码依赖的关键列确实由迁移创建；已实测在缺 `0002` 时会失败） | `npm run test:schema` → 47/47 | 已实现 |
 | — | **无障碍基线**（11 个页面：可读名称、每页恰一个 h1、无正 tabindex、控件未被排除出制表序列、Tab 焦点确实移动；补齐 23 处图标按钮 `aria-label`，保险库/搜索补屏幕阅读器专用 h1，搜索框补 `aria-label`） | `npm run test:a11y` → 66/66 | 已实现 |
 | — | **保险库里的 TOTP 直接显示滚动验证码**（此前"揭示"出来的是密钥本身；现在列表就显示 6 位码与倒计时，每秒刷新，复制按钮复制的也是当前验证码而非密钥） | `npm run test:ui` 第 10 节：加 TOTP 条目 → 断言 6 位码格式 → 断言倒计时在走 | 已实现 |
 | — | **文档一致性守卫**（PROGRESS/README 里每个测试计数必须等于该测试最近一次运行结果；体积表的 dist 文件数/字节数、首屏 JS 字节数必须等于磁盘实际；已实测改错一个数字会失败） | `npm run test:docs` → 23/23 | 已实现 |
@@ -64,6 +64,7 @@
 | — | **主邮箱全局唯一 + 邮箱自定义角色**（任务书 §5）：主邮箱存在 `profiles.primary_email_id` 单列，天然保证唯一；首个邮箱自动成为主邮箱；更换主邮箱不改任何账号登录邮箱、不建关联；删除主邮箱被应用层拦截；邮箱角色支持预设（个人/工作/注册专用/备用/商务/其他）+ 自定义，可多选。迁移 0006 已应用（12 个 profile、5 个回填主邮箱）。 | `npm run test:ui` 第 30 节（13 条） | 已完成并验证 |
 | — | **详情页路由复用修复**：从 `/emails/A` 直接跳到 `/emails/B` 时组件不重建，页面仍读旧 id，表现为"改了没生效"。给 `router-view` 加 `:key="route.fullPath"`，同类问题（软件/账号详情）一并消除。 | 第 30 节用例覆盖（A→B 切换） | 已修复 |
 | — | **软件账号分组**（任务书 §4.1）：每个软件多个平级分组、账号单归属、未分组区；可新建/重命名/删除/归档；**删组不删号**（外键 `on delete set null` + 应用层先置空）；建账号时可选分组，账号详情可改组。迁移 0007 已应用。 | `npm run test:ui` 第 31 节（11 条） | 已完成并验证 |
+| — | **注册任务两阶段转换**（任务书 §7）：注册任务独立成表，创建它**不会**建正式账号；状态 8 种；确认后「转换为正式账号」才建账号并记录 `converted_account_id`；**转换幂等**（重复转换返回原账号）；任一步失败自动补偿删除本次新建的账号与关系，不留半成品；不自动建保险库记录、不重复建软件目录。迁移 0008 已应用。 | `npm run test:ui` 第 32 节（15 条） | 已完成并验证 |
 | — | TypeScript 类型检查 | `npm run typecheck` → 0 错误 | 已修复（此前 20+ 错误） |
 
 ## 二、怎么验证（可复现，不要只信结论）
@@ -93,17 +94,17 @@ npm run verify -- --twice   # 连跑两遍，逐条比对 10 个套件的断言�
 ```bash
 npm run typecheck   # tsc --noEmit，0 错误
 npm run build       # vite build，通过
-npm run test:icons  # 64 个图标全部已登记（防"?"图标回归）
+npm run test:icons  # 66 个图标全部已登记（防"?"图标回归）
 npm run test:totp   # 15/15
 npm run test:sheet  # 10/10
 npm run test:vault  # 11/11，AES-GCM 往返 / AAD 绑定 / 篡改必败 / IV 随机
-npm run test:schema # 46/46，迁移文件 ↔ 线上库结构双向核对
+npm run test:schema # 47/47，迁移文件 ↔ 线上库结构双向核对
 npm run test:contrast # 26/26，设计令牌的 WCAG AA 对比度（浅色/深色两套）
 npm run test:deadcode # 6/6，无死代码 / 无孤立路由 / 无恒真断言
 npm run test:degraded # 8/8，后端不可用/凭据错误时登录提示是否可读（故障期仍可跑）
 npm run test:e2e    # 32/32，真实 Supabase 数据面（含 RLS 隔离与结构化登录方式）
 npm run test:deploy # 27/27，子路径部署 + PWA 资源 + 404 行为 + 真实渲染（自动起 5181 临时服务）
-npm run test:ui     # 360/360，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
+npm run test:ui     # 376/376，无头 Chrome 渲染/交互/表单/保险库(含改口令)/链路/导入/备份往返/级联删除/回收站/PWA 断言 + 截图（需先 npm run serve）
 npm run test:a11y   # 66/66，11 个页面的可读名称 / 标题层级 / 正 tabindex / 可制表性 / Tab 焦点移动（需先 npm run serve）
 npm run test:docs   # 文档里的测试计数与体积数字必须等于实际（自检项，不写死数字）
 npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcode + e2e
@@ -136,11 +137,11 @@ npm run test:all    # icons + totp + sheet + vault + schema + contrast + deadcod
 
 | 项 | 数值 |
 |---|---|
-| **首屏 JS** | **552,980 B** —— 单个入口 chunk |
+| **首屏 JS** | **555,706 B** —— 单个入口 chunk |
 | 按需 JS | 另 21 个异步 chunk，合计 753,344 B（最大的是 xlsx 429,433，其余均 < 160 kB） |
 | CSS | 368,775 B / 8 文件（主 342,424，另 7 个组件按需块） |
 | 字体 | Inter 400/500/600/700，8 文件 221,304 B |
-| `dist/` 合计 | 46 文件 / 1,980,420 B（1.89 MB） |
+| `dist/` 合计 | 47 文件 / 1,990,661 B（1.90 MB） |
 | 源码 | `src/` 40 文件（15 视图 + 3 组件 + 3 store + 13 lib），7,029 非空行 |
 
 优化历程：`@mdi/js` 按需 SVG path（模板仍写 `mdi-xxx`）→ `vite-plugin-vuetify` 按需注册组件 → 移除 `@mdi/font` 图标字体 → 路由级代码分割 → `xlsx` 动态导入。
