@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -201,33 +202,42 @@ onMounted(load)
       </v-card>
     </template>
 
-    <v-dialog v-model="dialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">把这个邮箱绑定到软件</v-card-title>
-        <v-card-text class="px-5">
-          <div class="aa-subtitle mb-3">会在所选软件下新建一个账号，并自动把这个邮箱绑定上去。</div>
+    <AaSheet
+      v-model="dialog"
+      title="把这个邮箱绑定到软件"
+      subtitle="会在所选软件下新建一个账号，并自动把这个邮箱绑定上去。"
+      submit-text="确认绑定"
+      submit-test-id="email-bind-save"
+      :busy="busy"
+      @submit="submitBind"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 绑定到哪个软件 <span class="aa-req">*</span></div>
           <v-select
             v-model="form.softwareId"
-            label="软件"
+            label="选择软件"
             :items="softwareList.map((s) => ({ title: `${s.name} · ${s.category || '未分类'}`, value: s.id }))"
+            hide-details="auto"
             data-testid="email-bind-software"
           />
-          <v-text-field v-model="form.nickname" label="账号名称（可留空）" placeholder="留空则用「软件名 账号」" data-testid="email-bind-nickname" />
-          <v-text-field v-model="form.loginMethod" label="登录方式" data-testid="email-bind-method" />
-          <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
           <v-alert v-if="!softwareList.length" type="info" variant="tonal" density="compact" class="mt-2">
             还没有登记任何软件，先去
             <a href="#/software" class="text-decoration-underline">软件页</a>
             建一个。
           </v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" data-testid="email-bind-save" @click="submitBind">绑定</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+        <div>
+          <div class="aa-section-label">2. 账号名称</div>
+          <v-text-field v-model="form.nickname" label="留空则用「软件名 账号」" hide-details="auto" data-testid="email-bind-nickname" />
+        </div>
+        <div>
+          <div class="aa-section-label">登录方式</div>
+          <v-text-field v-model="form.loginMethod" label="登录方式" hide-details="auto" data-testid="email-bind-method" />
+        </div>
+      </div>
+      <v-alert v-if="formError" type="error" variant="tonal" density="compact" class="mt-3">{{ formError }}</v-alert>
+    </AaSheet>
 
     <v-snackbar v-model="snack.show" :color="snack.text === '已绑定' ? 'success' : 'error'" timeout="2500">
       {{ snack.text }}

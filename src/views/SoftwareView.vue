@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -150,24 +151,46 @@ watch(
       </div>
     </v-card>
 
-    <v-dialog v-model="dialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加软件</v-card-title>
-        <v-card-text class="px-5">
+    <AaSheet
+      v-model="dialog"
+      title="添加软件"
+      subtitle="可以直接从模板开始，模板会带上注册步骤与安全建议。"
+      submit-text="保存软件"
+      submit-test-id="software-save"
+      :busy="busy"
+      @submit="submit"
+    >
+      <div class="aa-form-grid">
+        <div v-if="templates.length" class="aa-span-2">
+          <div class="aa-section-label">1. 从模板开始（可选）</div>
           <v-select
-            v-if="templates.length"
             :model-value="templateId"
-            label="从模板开始（可选）"
+            label="选择模板"
             :items="templates.map((t) => ({ title: `${t.name} · ${t.category}`, value: t.id }))"
+            hide-details="auto"
             data-testid="software-template"
             @update:model-value="applyTemplate"
           />
-          <v-text-field v-model="form.name" label="软件名称" placeholder="Cloudflare / ChatGPT" autofocus data-testid="software-name" />
-          <v-text-field v-model="form.category" label="分类" placeholder="云服务 / AI / 开发工具" />
-          <v-text-field v-model="form.official_url" label="官方网站" placeholder="https://" />
-          <v-text-field v-model="form.signup_url" label="注册入口" placeholder="https://" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 软件名称 <span class="aa-req">*</span></div>
+          <v-text-field v-model="form.name" label="软件名称" placeholder="Cloudflare / ChatGPT" hide-details="auto" data-testid="software-name" />
+        </div>
+        <div>
+          <div class="aa-section-label">3. 分类</div>
+          <v-text-field v-model="form.category" label="云服务 / AI" hide-details="auto" />
+        </div>
+        <div>
+          <div class="aa-section-label">官方网站</div>
+          <v-text-field v-model="form.official_url" label="https://" hide-details="auto" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">注册入口</div>
+          <v-text-field v-model="form.signup_url" label="https://" hide-details="auto" />
+        </div>
 
-          <v-card v-if="selectedTemplate" variant="tonal" class="mt-2 pa-3" data-testid="template-guide">
+        <div v-if="selectedTemplate" class="aa-span-2">
+          <v-card variant="tonal" class="pa-3" data-testid="template-guide">
             <div class="text-body-2 font-weight-medium mb-1">注册引导 · {{ selectedTemplate.name }}</div>
             <div v-if="selectedTemplate.description" class="aa-subtitle mb-2">{{ selectedTemplate.description }}</div>
             <template v-if="toLines(selectedTemplate.prerequisites).length">
@@ -189,16 +212,10 @@ watch(
               </ul>
             </template>
           </v-card>
-
-          <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" data-testid="software-save" @click="submit">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+      </div>
+      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+    </AaSheet>
 
     <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>
   </div>

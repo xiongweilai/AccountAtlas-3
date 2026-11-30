@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -148,39 +149,52 @@ watch(
       </div>
     </v-card>
 
-    <v-dialog v-model="dialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加邮箱</v-card-title>
-        <v-card-text class="px-5">
+    <AaSheet
+      v-model="dialog"
+      title="新增邮箱"
+      subtitle="先记下地址，之后在详情页里就能把它绑到各个软件上。"
+      submit-text="保存邮箱"
+      submit-test-id="email-save"
+      :busy="busy"
+      @submit="submit"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 邮箱地址 <span class="aa-req">*</span></div>
           <v-text-field
             v-model="form.address"
             label="邮箱地址"
             type="email"
             placeholder="name@example.com"
-            autofocus
+            hide-details="auto"
             data-testid="email-address"
           />
-          <v-text-field v-model="form.provider" label="服务商" placeholder="Gmail / Outlook / 自建" />
-          <v-text-field v-model="form.purpose" label="用途" placeholder="AI / 开发 / 日常" />
+        </div>
+        <div>
+          <div class="aa-section-label">2. 服务商</div>
+          <v-text-field v-model="form.provider" label="Gmail / Outlook / 自建" hide-details="auto" />
+        </div>
+        <div>
+          <div class="aa-section-label">用途</div>
+          <v-text-field v-model="form.purpose" label="AI / 开发 / 日常" hide-details="auto" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">3. 验证状态</div>
           <v-select
             v-model="form.verification_status"
-            label="验证状态"
             :items="[
               { title: '未验证', value: 'unverified' },
               { title: '用户确认', value: 'user_confirmed' },
               { title: '已验证', value: 'verified' },
               { title: '无效', value: 'invalid' }
             ]"
+            hide-details="auto"
           />
-          <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" data-testid="email-save" @click="submit">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+          <p class="aa-field-hint">这里只记录你看到的实际情况，之后随时可改。</p>
+        </div>
+      </div>
+      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+    </AaSheet>
 
     <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>
   </div>

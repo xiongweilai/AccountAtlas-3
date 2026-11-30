@@ -63,9 +63,10 @@ export default createVuetify({
   },
   defaults: {
     global: { ripple: true },
-    VTextField: { variant: 'outlined', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
-    VSelect: { variant: 'outlined', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
-    VTextarea: { variant: 'outlined', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
+    // 表单统一填充式：标签落在框内，视觉上更像原生 App（描边式去掉边框后标签会悬空）
+    VTextField: { variant: 'filled', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
+    VSelect: { variant: 'filled', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
+    VTextarea: { variant: 'filled', density: 'comfortable', color: 'primary', hideDetails: 'auto' },
     VBtn: { class: 'text-none', rounded: 'lg' },
     VCard: { rounded: 'lg', elevation: 0, border: true },
     VChip: { rounded: 'lg' },

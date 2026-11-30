@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
+import AaSheet from '../components/AaSheet.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AccountSecrets from '../components/AccountSecrets.vue'
@@ -394,103 +395,127 @@ onMounted(load)
       </v-card>
     </template>
 
-    <v-dialog v-model="dialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">编辑账号</v-card-title>
-        <v-card-text class="px-5">
-          <v-text-field v-model="form.nickname" label="账号名称" />
-          <v-text-field v-model="form.username" label="用户标识" />
+    <AaSheet
+      v-model="dialog"
+      title="编辑账号"
+      subtitle="修改后立即生效；保存失败会保留原数据。"
+      submit-text="保存修改"
+      :busy="busy"
+      @submit="submit"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 账号名称 <span class="aa-req">*</span></div>
+          <v-text-field v-model="form.nickname" label="账号名称" hide-details="auto" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 用户标识</div>
+          <v-text-field v-model="form.username" label="用户名 / 邮箱 / UID" hide-details="auto" />
+        </div>
+        <div>
+          <div class="aa-section-label">3. 注册状态</div>
           <v-select
             v-model="form.register_status"
-            label="注册状态"
             :items="Object.entries(REGISTER_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
           />
+        </div>
+        <div>
+          <div class="aa-section-label">使用状态</div>
           <v-select
             v-model="form.usage_status"
-            label="使用状态"
             :items="Object.entries(ACCOUNT_USAGE_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
           />
-          <v-textarea v-model="form.note" label="备注" rows="3" />
-          <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="dialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="busy" @click="submit">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">4. 备注</div>
+          <v-textarea v-model="form.note" label="服务器、区服或其它说明" rows="3" hide-details="auto" />
+        </div>
+      </div>
+      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
+    </AaSheet>
 
-    <v-dialog v-model="linkDialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">关联邮箱</v-card-title>
-        <v-card-text class="px-5">
-          <v-select
-            v-model="linkForm.emailId"
-            label="选择邮箱"
-            :items="emails.map((e) => ({ title: e.address, value: e.id }))"
-          />
+    <AaSheet
+      v-model="linkDialog"
+      title="关联邮箱"
+      subtitle="把这个账号与某个邮箱连起来，之后从邮箱也能找回这个账号。"
+      submit-text="建立关联"
+      submit-test-id="link-submit"
+      :busy="linkBusy"
+      @submit="submitLink"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">1. 选择邮箱 <span class="aa-req">*</span></div>
+          <v-select v-model="linkForm.emailId" label="邮箱" :items="emails.map((e) => ({ title: e.address, value: e.id }))" hide-details="auto" />
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 用途</div>
           <v-select
             v-model="linkForm.type"
-            label="用途"
+            label="关系类型"
             :items="Object.entries(RELATION_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
           />
-          <v-alert v-if="linkError" type="error" variant="tonal" density="compact">{{ linkError }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="linkDialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="linkBusy" data-testid="link-submit" @click="submitLink">建立关联</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+          <p class="aa-field-hint">登录邮箱 / 绑定邮箱 / 通知邮箱 / 账单邮箱 / 找回邮箱，按实际用途选。</p>
+        </div>
+      </div>
+      <v-alert v-if="linkError" type="error" variant="tonal" density="compact" class="mt-3">{{ linkError }}</v-alert>
+    </AaSheet>
 
-    <v-dialog v-model="tagDialog" persistent max-width="420">
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加标签</v-card-title>
-        <v-card-text class="px-5">
-          <v-select v-model="selectedTag" label="标签" :items="tags.map((t) => ({ title: t.name, value: t.id }))" />
-          <div v-if="!tags.length" class="aa-subtitle">还没有标签，先去 设置 → 标签 创建。</div>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="tagDialog = false">取消</v-btn>
-          <v-btn color="primary" :disabled="!selectedTag" @click="addTag">添加</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <AaSheet
+      v-model="tagDialog"
+      title="添加标签"
+      subtitle="给这个账号打上标签，之后按标签筛选。"
+      submit-text="添加"
+      :disabled="!selectedTag"
+      @submit="addTag"
+    >
+      <div class="aa-form-grid">
+        <div class="aa-span-2">
+          <div class="aa-section-label">选择标签</div>
+          <v-select v-model="selectedTag" label="标签" :items="tags.map((t) => ({ value: t.id, title: t.name }))" hide-details="auto" />
+          <p v-if="!tags.length" class="aa-field-hint">还没有标签，先去 设置 → 标签 创建。</p>
+        </div>
+      </div>
+    </AaSheet>
 
-    <v-dialog v-model="methodDialog" persistent>
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold pt-5 px-5">添加登录方式</v-card-title>
-        <v-card-text class="px-5">
+    <AaSheet
+      v-model="methodDialog"
+      title="添加登录方式"
+      subtitle="一个账号可以有多条登录方式，标出主方式更清楚。"
+      submit-text="保存"
+      submit-test-id="method-save"
+      :busy="methodBusy"
+      @submit="submitMethod"
+    >
+      <div class="aa-form-grid">
+        <div>
+          <div class="aa-section-label">1. 方式</div>
           <v-select
             v-model="methodForm.method"
-            label="方式"
             :items="Object.entries(LOGIN_METHOD_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
             data-testid="method-type"
           />
+        </div>
+        <div>
+          <div class="aa-section-label">标识类型</div>
           <v-select
             v-model="methodForm.identifier_kind"
-            label="标识类型"
             :items="Object.entries(IDENTIFIER_KIND_LABEL).map(([value, title]) => ({ value, title }))"
+            hide-details="auto"
             data-testid="method-kind"
           />
-          <v-text-field
-            v-model="methodForm.identifier"
-            label="标识（可留空）"
-            placeholder="you@example.com"
-            data-testid="method-identifier"
-          />
-          <v-alert v-if="methodError" type="error" variant="tonal" density="compact">{{ methodError }}</v-alert>
-        </v-card-text>
-        <v-card-actions class="px-5 pb-4">
-          <v-spacer />
-          <v-btn variant="text" @click="methodDialog = false">取消</v-btn>
-          <v-btn color="primary" :loading="methodBusy" data-testid="method-save" @click="submitMethod">保存</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </div>
+        <div class="aa-span-2">
+          <div class="aa-section-label">2. 标识（可留空）</div>
+          <v-text-field v-model="methodForm.identifier" label="you@example.com" hide-details="auto" data-testid="method-identifier" />
+        </div>
+      </div>
+      <v-alert v-if="methodError" type="error" variant="tonal" density="compact" class="mt-3">{{ methodError }}</v-alert>
+    </AaSheet>
 
     <v-snackbar v-model="snack.show" color="error" timeout="3000">{{ snack.text }}</v-snackbar>
   </div>
