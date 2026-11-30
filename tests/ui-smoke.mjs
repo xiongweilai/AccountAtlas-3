@@ -2053,6 +2053,125 @@ for (let i = 0; i < 30; i++) {
     await sleep(2200)
     check('已恢复主测试账号会话', await waitForText('首页', 15_000))
   }
+
+  /* 28. 以邮箱为中心：从邮箱列表点进详情，绑定软件 */
+  console.log('\n28. 邮箱为中心：绑定软件')
+  const hubEmail = 'hub-test@example.com'
+  const hubSoftware = '枢纽测试软件'
+  // 清掉可能的残留
+  await rest('DELETE', `emails?address=eq.${encodeURIComponent(hubEmail)}`, { token })
+  await rest('DELETE', `software?name=eq.${encodeURIComponent(hubSoftware)}`, { token })
+
+  const hubSw = (
+    await rest('POST', 'software', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, name: hubSoftware, category: '测试', official_url: '', signup_url: '', intro: '',
+        note: '', tags: [], created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  const hubEm = (
+    await rest('POST', 'emails', {
+      token,
+      prefer: 'return=representation',
+      body: { user_id: uid, address: hubEmail, provider: '测试', purpose: [], verification_status: 'unverified',
+        usage_status: 'active', twofa_status: 'unknown', note: '', created_at: Date.now(), updated_at: Date.now(), version: 1 }
+    })
+  ).data[0]
+  check('准备邮箱与软件', Boolean(hubSw?.id && hubEm?.id))
+
+  await goto('#/emails')
+  await sleep(1200)
+  check('邮箱列表显示未绑定状态', (await evaluate(`(document.body.innerText || '').includes('未绑定')`)) === true)
+
+  const rowClicked = await clickTestId(`email-row-${hubEm.id}`)
+  check('点邮箱行进入详情', rowClicked)
+  await sleep(1200)
+  const hubHash = String(await evaluate('location.hash'))
+  check('路由切到邮箱详情', hubHash.includes(`/emails/${hubEm.id}`), hubHash)
+  check('详情页显示该邮箱地址', await waitForText(hubEmail, 12_000))
+  check('未绑定时给出空态引导', (await evaluate(`(document.body.innerText || '').includes('还没绑定任何软件')`)) === true)
+
+  check('打开绑定弹窗', await clickTestId('email-bind-open'))
+  await sleep(700)
+  check('打开软件下拉', await clickAt('[data-testid="email-bind-software"] input'))
+  await sleep(600)
+  const pickedSw = await evaluate(`(() => {
+    const opts = [...document.querySelectorAll('.v-overlay__content .v-list-item, .v-overlay .v-list-item')]
+    const el = opts.find((e) => (e.innerText || '').includes(${JSON.stringify(hubSoftware)}))
+    if (!el) return { ok: false, seen: opts.map((o) => (o.innerText || '').trim()).slice(0, 5) }
+    el.click()
+    return { ok: true, title: (el.innerText || '').trim() }
+  })()`)
+  check('选中目标软件', Boolean(pickedSw?.ok), pickedSw?.ok ? pickedSw.title : JSON.stringify(pickedSw))
+  for (let i = 0; i < 10; i++) {
+    const open = await evaluate(`document.querySelectorAll('.v-overlay--active').length`)
+    if (open <= 1) break
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session)
+    await sleep(250)
+  }
+  await setField('email-bind-nickname', '邮箱登录账号')
+  check('提交绑定', await clickTestId('email-bind-save'))
+  await sleep(2500)
+
+  const boundRel = await waitForRest(
+    token,
+    `relations?select=id,source_id,relation_type&target_id=eq.${hubEm.id}&target_type=eq.email`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  check('绑定关系已落库', Array.isArray(boundRel) && boundRel.length === 1, `rows=${boundRel?.length ?? '?'}`)
+  check('关系类型是 login_email', boundRel?.[0]?.relation_type === 'login_email', String(boundRel?.[0]?.relation_type))
+
+  const hubAcc = await waitForRest(
+    token,
+    `accounts?select=id,nickname,software_id&software_id=eq.${hubSw.id}`,
+    (rows) => Array.isArray(rows) && rows.length === 1
+  )
+  check('软件下新建了账号', Array.isArray(hubAcc) && hubAcc.length === 1, `rows=${hubAcc?.length ?? '?'}`)
+  check('账号名称使用了弹窗输入', hubAcc?.[0]?.nickname === '邮箱登录账号', String(hubAcc?.[0]?.nickname))
+
+  // 绑定动作要串好几次往返（建账号 + 建关系 + 重新取列表），实测约 4–6 秒；
+  // 固定等待会翻车，改成轮询直到列表出现。
+  let detailText = ''
+  for (let i = 0; i < 60; i++) {
+    await sleep(400)
+    detailText = String(await evaluate('document.body.innerText || \'\''))
+    if (detailText.includes(hubSoftware) && detailText.includes('邮箱登录账号')) break
+  }
+  check('详情页列出绑定的软件', detailText.includes(hubSoftware), detailText.slice(0, 60))
+  check('详情页列出账号', detailText.includes('邮箱登录账号'), '')
+
+  // 解绑
+  const hubAccId = hubAcc?.[0]?.id
+  if (hubAccId) {
+    await evaluate('window.confirm = () => true')
+    check('点解绑', await clickTestId(`email-unbind-${hubAccId}`))
+    await sleep(2000)
+    // 解绑是软删除：行还在，但 deleted_at 被置上——查"行数变 0"是错的
+    const afterUnbind = await waitForRest(
+      token,
+      `relations?select=id,deleted_at&target_id=eq.${hubEm.id}&target_type=eq.email`,
+      (rows) => Array.isArray(rows) && rows.length === 1 && rows[0].deleted_at !== null
+    )
+    check(
+      '解绑后关系已软删除',
+      Array.isArray(afterUnbind) && afterUnbind.length === 1 && afterUnbind[0].deleted_at !== null,
+      `deleted_at=${afterUnbind?.[0]?.deleted_at ?? 'null'}`
+    )
+    const activeRel = await rest('GET', `relations?select=id&target_id=eq.${hubEm.id}&target_type=eq.email&deleted_at=is.null`, { token })
+    check('解绑后不再出现在有效关系里', Array.isArray(activeRel.data) && activeRel.data.length === 0, `rows=${activeRel.data?.length ?? '?'}`)
+    const accStill = await rest('GET', `accounts?select=id&id=eq.${hubAccId}`, { token })
+    check('账号本身没被删除', Array.isArray(accStill.data) && accStill.data.length === 1)
+  }
+
+  // 清理
+  if (hubAccId) await rest('DELETE', `accounts?id=eq.${hubAccId}`, { token })
+  await rest('DELETE', `relations?target_id=eq.${hubEm.id}`, { token })
+  await rest('DELETE', `software?id=eq.${hubSw.id}`, { token })
+  await rest('DELETE', `emails?id=eq.${hubEm.id}`, { token })
+  const hubLeft = await rest('GET', `emails?select=id&address=eq.${encodeURIComponent(hubEmail)}`, { token })
+  check('邮箱中心测试数据已清理', Array.isArray(hubLeft.data) && hubLeft.data.length === 0)
 }
 
 /* ---------------- 收尾 ---------------- */

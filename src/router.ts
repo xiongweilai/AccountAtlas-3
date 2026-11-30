@@ -10,6 +10,12 @@ const router = createRouter({
     { path: '/login', name: 'login', component: LoginView, meta: { title: '登录', hideNav: true, public: true } },
     { path: '/', name: 'home', component: HomeView, meta: { title: '首页' } },
     { path: '/emails', name: 'emails', component: () => import('./views/EmailView.vue'), meta: { title: '邮箱' } },
+    {
+      path: '/emails/:id',
+      name: 'email-detail',
+      component: () => import('./views/EmailDetailView.vue'),
+      meta: { title: '邮箱详情' }
+    },
     { path: '/software', name: 'software', component: () => import('./views/SoftwareView.vue'), meta: { title: '软件' } },
     {
       path: '/software/:id',

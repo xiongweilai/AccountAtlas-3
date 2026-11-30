@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { friendlyError } from '../lib/errors'
 import { onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   VERIFICATION_LABEL,
   USAGE_LABEL,
+  countEmailAccounts,
   createEmail,
   deleteEmail,
   listEmails,
@@ -13,6 +14,7 @@ import {
 } from '../lib/api'
 
 const rows = ref<EmailRow[]>([])
+const boundCounts = ref(new Map<string, number>())
 const loading = ref(true)
 const dialog = ref(false)
 const busy = ref(false)
@@ -25,6 +27,7 @@ async function load() {
   loading.value = true
   try {
     rows.value = await listEmails()
+    boundCounts.value = await countEmailAccounts()
   } catch (e) {
     show(e)
   } finally {
@@ -76,6 +79,11 @@ async function remove(row: EmailRow) {
 }
 
 const route = useRoute()
+const router = useRouter()
+
+function openDetail(row: EmailRow) {
+  router.push(`/emails/${row.id}`)
+}
 
 onMounted(async () => {
   await load()
@@ -107,7 +115,7 @@ watch(
     <v-card v-else-if="rows.length">
       <v-list>
         <template v-for="(row, i) in rows" :key="row.id">
-          <v-list-item>
+          <v-list-item :data-testid="`email-row-${row.id}`" @click="openDetail(row)">
             <template #prepend>
               <v-avatar size="40" color="var(--aa-surface-2)">
                 <span class="text-body-2 font-weight-bold" style="color: var(--aa-text-2)">{{ row.address.slice(0, 1).toUpperCase() }}</span>
@@ -119,7 +127,11 @@ watch(
               {{ VERIFICATION_LABEL[row.verification_status] }} · {{ USAGE_LABEL[row.usage_status] }}
             </v-list-item-subtitle>
             <template #append>
-              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" data-testid="email-delete" @click="remove(row)"  aria-label="删除" />
+              <v-chip size="x-small" class="aa-chip me-2" :class="{ 'aa-chip-warn': !boundCounts.get(row.id) }">
+                {{ boundCounts.get(row.id) ? boundCounts.get(row.id) + ' 个账号' : '未绑定' }}
+              </v-chip>
+              <v-btn icon="mdi-delete-outline" size="small" variant="text" class="aa-icon-muted" data-testid="email-delete" @click.stop="remove(row)"  aria-label="删除" />
+              <v-icon icon="mdi-chevron-right" size="18" style="color: var(--aa-text-3)" />
             </template>
           </v-list-item>
           <v-divider v-if="i < rows.length - 1" class="ms-16" />

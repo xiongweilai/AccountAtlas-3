@@ -746,3 +746,83 @@ export async function unlinkRelation(relationId: string): Promise<void> {
   const res = await supabase.from('relations').update({ deleted_at: now(), updated_at: now() }).eq('id', relationId)
   if (res.error) throw new Error(res.error.message)
 }
+
+/* ---------------- 以邮箱为中心（P6） ---------------- */
+
+export async function getEmail(id: string): Promise<EmailRow | null> {
+  const res = await supabase.from('emails').select('*').eq('id', id).is('deleted_at', null).maybeSingle()
+  if (res.error) throw new Error(res.error.message)
+  return (res.data as EmailRow | null) ?? null
+}
+
+export interface EmailAccountLink {
+  relation: RelationRow
+  account: AccountRow
+  software: SoftwareRow | null
+}
+
+/**
+ * 这个邮箱绑定了哪些账号（连带软件信息）。
+ * 邮箱是一切的起点：从这里能看到它被哪些软件/账号用着。
+ */
+export async function listEmailAccounts(emailId: string): Promise<EmailAccountLink[]> {
+  const res = await supabase
+    .from('relations')
+    .select('*')
+    .eq('target_type', 'email')
+    .eq('target_id', emailId)
+    .is('deleted_at', null)
+    .order('created_at', { ascending: true })
+  const relations = unwrap(res) as RelationRow[]
+  const accountIds = [...new Set(relations.filter((r) => r.source_type === 'account').map((r) => r.source_id))]
+  if (!accountIds.length) return []
+
+  const accRes = await supabase.from('accounts').select('*').in('id', accountIds).is('deleted_at', null)
+  const accounts = unwrap(accRes) as AccountRow[]
+  const accById = new Map(accounts.map((a) => [a.id, a]))
+
+  const softwareIds = [...new Set(accounts.map((a) => a.software_id).filter(Boolean))] as string[]
+  const softwareById = new Map<string, SoftwareRow>()
+  if (softwareIds.length) {
+    const swRes = await supabase.from('software').select('*').in('id', softwareIds).is('deleted_at', null)
+    for (const s of unwrap(swRes) as SoftwareRow[]) softwareById.set(s.id, s)
+  }
+
+  return relations
+    .filter((r) => r.source_type === 'account' && accById.has(r.source_id))
+    .map((r) => {
+      const account = accById.get(r.source_id) as AccountRow
+      return { relation: r, account, software: softwareById.get(account.software_id) ?? null }
+    })
+}
+
+/** 每个邮箱绑定了几条账号关系（列表页显示用） */
+export async function countEmailAccounts(): Promise<Map<string, number>> {
+  const res = await supabase.from('relations').select('target_id').eq('target_type', 'email').is('deleted_at', null)
+  const rows = unwrap(res) as { target_id: string }[]
+  const counts = new Map<string, number>()
+  for (const r of rows) counts.set(r.target_id, (counts.get(r.target_id) ?? 0) + 1)
+  return counts
+}
+
+/**
+ * 邮箱 → 软件：在该软件下建一个账号，并把它绑到这个邮箱。
+ * 这是"以邮箱为中心"的主操作：从邮箱出发，一次把两边连起来。
+ */
+export async function bindEmailToSoftware(
+  emailId: string,
+  softwareId: string,
+  options: { nickname?: string; loginMethod?: string } = {}
+): Promise<AccountRow> {
+  const software = await getSoftware(softwareId)
+  if (!software) throw new Error('软件不存在或已删除')
+  const nickname = (options.nickname ?? '').trim() || `${software.name} 账号`
+  const account = await createAccount(softwareId, {
+    nickname,
+    login_method: options.loginMethod ?? '邮箱密码',
+    register_status: 'created',
+    usage_status: 'active'
+  })
+  await linkAccountEmail(account.id, emailId, 'login_email')
+  return account
+}
