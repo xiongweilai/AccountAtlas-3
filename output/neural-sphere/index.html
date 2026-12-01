@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NeuralSphere · 独立预览</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; background: #0a0f1c; color: #e8eefc;
+        font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans SC', sans-serif;
+        display: flex; flex-direction: column; align-items: center;
+      }
+      #stage { width: min(760px, 100vw); margin-top: 20px; }
+      .hud {
+        width: min(760px, 100vw); display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+        padding: 10px 16px 30px; color: #8ea2c6; font-size: 13px;
+      }
+      .hud input[type='range'] { flex: 1; min-width: 140px; accent-color: #7dd3fc; }
+      .count { min-width: 74px; text-align: right; color: #dbe7ff; font-variant-numeric: tabular-nums; }
+      .ghost {
+        background: transparent; border: 1px solid #26344f; color: #9fb2d1;
+        border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px;
+      }
+      .empty {
+        display: none; text-align: center; padding: 60px 24px;
+      }
+      .empty.show { display: block; }
+      .empty h1 {
+        font-size: clamp(22px, 5vw, 30px); margin: 0 0 10px; font-weight: 700;
+        background: linear-gradient(100deg, #7dd3fc, #a78bfa); -webkit-background-clip: text;
+        background-clip: text; color: transparent;
+      }
+      .empty p { color: #93a4c4; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div class="empty" id="empty">
+      <h1>添加你的第一个软件账号吧！</h1>
+      <p>每多一个账号，这张网络就长大一点。</p>
+    </div>
+
+    <div class="hud">
+      <span>账号数</span>
+      <input id="slider" type="range" min="0" max="60" value="0" />
+      <span class="count" id="label">0 个账号</span>
+      <button class="ghost" id="star">标记重要</button>
+      <button class="ghost" id="reset">清空</button>
+    </div>
+
+    <script src="./neural-sphere.js"></script>
+    <script>
+      // ── 示例数据：后端接进来时，这里换成真实账号数组即可 ──
+      const ACCOUNTS = [
+        { name: 'GitHub', important: true },
+        { name: 'Google', important: false },
+        { name: 'Steam', important: false },
+        { name: 'Discord', important: true },
+        { name: 'Notion', important: false },
+        { name: '微博', important: false },
+        { name: '知乎', important: false },
+        { name: 'B站', important: false },
+        { name: '腾讯云', important: true },
+        { name: '淘宝', important: false },
+        { name: 'AWS', important: false },
+        { name: 'Cloudflare', important: false },
+        { name: 'Figma', important: false },
+        { name: 'Slack', important: false },
+        { name: 'X', important: false },
+        { name: 'Telegram', important: false },
+        { name: 'Netflix', important: false },
+        { name: 'Spotify', important: false },
+        { name: 'Apple', important: false },
+        { name: 'Microsoft', important: false }
+      ]
+
+      let count = 0
+      const labels = ACCOUNTS.map((a) => a.name)
+      const important = () => ACCOUNTS.slice(0, count).map((a, i) => (a.important ? i : -1)).filter((i) => i >= 0)
+
+      const net = new NeuralSphere(document.getElementById('stage'), {
+        count: 0,
+        labels: labels,
+        important: [],
+        height: 460,
+        onHover: (i) => console.log('hover', i, labels[i] || '')
+      })
+
+      const slider = document.getElementById('slider')
+      const label = document.getElementById('label')
+      const emptyEl = document.getElementById('empty')
+
+      function sync() {
+        net.setCount(count)
+        net.setImportant(important())
+        label.textContent = count + ' 个账号'
+        slider.value = String(count)
+        emptyEl.classList.toggle('show', count === 0)
+        net.container.style.display = count === 0 ? 'none' : 'block'
+      }
+
+      slider.addEventListener('input', () => { count = Number(slider.value); sync() })
+      document.getElementById('star').addEventListener('click', () => {
+        if (!count) return
+        const i = Math.floor(Math.random() * count)
+        ACCOUNTS[i].important = !ACCOUNTS[i].important
+        net.setImportant(important())
+      })
+      document.getElementById('reset').addEventListener('click', () => { count = 0; sync() })
+
+      count = 12
+      sync()
+
+      // 模拟"账号数据后到"：2 秒后换成 20 个账号
+      setTimeout(() => { count = 20; sync() }, 2000)
+    </script>
+  </body>
+</html>
