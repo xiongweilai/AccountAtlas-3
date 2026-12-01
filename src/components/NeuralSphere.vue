@@ -136,11 +136,13 @@ void main() {
 const VS_LINE = `
 attribute vec3 aPos;
 attribute float aImp;
+attribute float aT;
 uniform mat3 uRot;
 uniform float uScale;
 uniform vec2 uAspect;
 varying float vDepth;
 varying float vImp;
+varying float vT;
 void main() {
   vec3 p = uRot * (aPos * uScale);
   float camZ = 3.2;
@@ -148,19 +150,59 @@ void main() {
   gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
   vDepth = p.z;
   vImp = aImp;
+  vT = aT;
 }`
 
 const FS_LINE = `
 precision mediump float;
 varying float vDepth;
 varying float vImp;
+varying float vT;
 uniform vec3 uColorBase;
 uniform vec3 uColorHot;
+uniform float uTime;
 void main() {
   float depth01 = (vDepth + 1.0) * 0.5;
-  vec3 col = mix(uColorBase, uColorHot, vImp);
-  float alpha = (0.20 + depth01 * 0.38) * (0.9 + vImp * 0.9);
+  // 能量流：沿线段移动的亮带，只出现在"重要"的连线上
+  float wave = sin((vT * 3.0 - uTime * 0.9) * 6.2831853);
+  float flow = smoothstep(0.35, 1.0, wave * 0.5 + 0.5);
+  vec3 col = mix(uColorBase, uColorHot, vImp * (0.35 + flow * 0.65));
+  float base = (0.20 + depth01 * 0.38) * (0.9 + vImp * 0.9);
+  float alpha = base + vImp * flow * 0.55;
   gl_FragColor = vec4(col, alpha);
+}`
+
+const VS_FLOW = `
+attribute vec3 aA;
+attribute vec3 aB;
+attribute float aSeed;
+uniform mat3 uRot;
+uniform float uScale;
+uniform vec2 uAspect;
+uniform float uTime;
+uniform float uPointSize;
+varying float vDepth;
+void main() {
+  float ph = fract(uTime * 0.42 + aSeed);
+  vec3 p = uRot * (mix(aA, aB, ph) * uScale);
+  float persp = 2.4 / (3.2 - p.z);
+  gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
+  vDepth = p.z;
+  float depthScale = 0.55 + (p.z + 1.0) * 0.38;
+  gl_PointSize = uPointSize * 0.55 * depthScale;
+}`
+
+const FS_FLOW = `
+precision mediump float;
+varying float vDepth;
+uniform vec3 uColorHot;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+  float glow = pow(smoothstep(1.0, 0.0, r), 1.8);
+  float depth01 = (vDepth + 1.0) * 0.5;
+  gl_FragColor = vec4(uColorHot * 1.6, glow * (0.55 + depth01 * 0.45));
 }`
 
 /* ---------- 运行时 ---------- */
@@ -172,12 +214,29 @@ let nodeBuf: WebGLBuffer | null = null
 let impBuf: WebGLBuffer | null = null
 let linePosBuf: WebGLBuffer | null = null
 let lineImpBuf: WebGLBuffer | null = null
+let lineTBuf: WebGLBuffer | null = null
+let progFlow: WebGLProgram | null = null
+let flowBuf: WebGLBuffer | null = null
+let flowCount = 0
 let raf = 0
 let stopFlag = false
 let startTs = 0
 let visible = 0
 let builtEdgesFor = -1
 let lineCount = 0
+
+/* 拖拽：手动转球，松手后按惯性继续，自动旋转从头累计 */
+let dragging = false
+let autoYaw = 0
+let dragYaw = 0
+let dragPitch = 0
+let velYaw = 0
+let velPitch = 0
+let lastX = 0
+let lastY = 0
+let lastTs = 0
+
+const clampPitch = (v: number) => Math.max(-1.15, Math.min(1.15, v))
 
 function compile(vsSrc: string, fsSrc: string): WebGLProgram {
   const g = gl as WebGLRenderingContext
@@ -213,6 +272,7 @@ function buildEdges(n: number) {
   lineCount = pairs.length * 2
   const pos = new Float32Array(lineCount * 3)
   const imp = new Float32Array(lineCount)
+  const tArr = new Float32Array(lineCount)
   const impArr = importanceArray(n)
   pairs.forEach(([a, b], i) => {
     pos[i * 6] = points[a * 3]
@@ -224,12 +284,32 @@ function buildEdges(n: number) {
     const hot = Math.max(impArr[a], impArr[b])
     imp[i * 2] = hot
     imp[i * 2 + 1] = hot
+    tArr[i * 2] = 0
+    tArr[i * 2 + 1] = 1
   })
   const g = gl as WebGLRenderingContext
   g.bindBuffer(g.ARRAY_BUFFER, linePosBuf)
   g.bufferData(g.ARRAY_BUFFER, pos, g.DYNAMIC_DRAW)
   g.bindBuffer(g.ARRAY_BUFFER, lineImpBuf)
   g.bufferData(g.ARRAY_BUFFER, imp, g.DYNAMIC_DRAW)
+  g.bindBuffer(g.ARRAY_BUFFER, lineTBuf)
+  g.bufferData(g.ARRAY_BUFFER, tArr, g.DYNAMIC_DRAW)
+
+  // 流动光点：只沿"重要"连线走
+  const flowVerts: number[] = []
+  pairs.forEach(([a, b], i) => {
+    const hot = Math.max(impArr[a], impArr[b])
+    if (hot < 0.5) return
+    flowVerts.push(
+      points[a * 3], points[a * 3 + 1], points[a * 3 + 2],
+      points[b * 3], points[b * 3 + 1], points[b * 3 + 2],
+      ((i * 0.37) % 1)
+    )
+  })
+  flowCount = flowVerts.length / 7
+  g.bindBuffer(g.ARRAY_BUFFER, flowBuf)
+  g.bufferData(g.ARRAY_BUFFER, new Float32Array(flowVerts), g.DYNAMIC_DRAW)
+
   builtEdgesFor = n
 }
 
@@ -267,9 +347,21 @@ function frame(ts: number) {
 
   // 呼吸：整体缩放轻微起伏
   const breath = 1 + Math.sin(t * 1.05) * 0.055
-  // 自转 + 上下轻微摆动
-  const yaw = t * 0.5
-  const pitch = Math.sin(t * 0.32) * 0.28
+
+  // 拖拽惯性 + 自动旋转
+  const dt = lastTs ? Math.min(0.06, (ts - lastTs) / 1000) : 0
+  lastTs = ts
+  if (!dragging) {
+    autoYaw += 0.5 * dt
+    dragYaw += velYaw
+    dragPitch = clampPitch(dragPitch + velPitch)
+    velYaw *= 0.94
+    velPitch *= 0.94
+    if (Math.abs(velYaw) < 0.0002) velYaw = 0
+    if (Math.abs(velPitch) < 0.0002) velPitch = 0
+  }
+  const yaw = autoYaw + dragYaw
+  const pitch = Math.sin(t * 0.32) * 0.18 + dragPitch
   const cy = Math.cos(yaw), sy = Math.sin(yaw)
   const cp = Math.cos(pitch), sp = Math.sin(pitch)
   const rot = new Float32Array([
@@ -304,6 +396,7 @@ function frame(ts: number) {
   g.uniform2f(g.getUniformLocation(progLine, 'uAspect'), aspect, 1)
   g.uniform3fv(g.getUniformLocation(progLine, 'uColorBase'), pal.base)
   g.uniform3fv(g.getUniformLocation(progLine, 'uColorHot'), pal.hot)
+  g.uniform1f(g.getUniformLocation(progLine, 'uTime'), t)
   g.bindBuffer(g.ARRAY_BUFFER, linePosBuf)
   const aPosL = g.getAttribLocation(progLine, 'aPos')
   g.enableVertexAttribArray(aPosL)
@@ -312,7 +405,35 @@ function frame(ts: number) {
   const aImpL = g.getAttribLocation(progLine, 'aImp')
   g.enableVertexAttribArray(aImpL)
   g.vertexAttribPointer(aImpL, 1, g.FLOAT, false, 0, 0)
+  g.bindBuffer(g.ARRAY_BUFFER, lineTBuf)
+  const aTL = g.getAttribLocation(progLine, 'aT')
+  g.enableVertexAttribArray(aTL)
+  g.vertexAttribPointer(aTL, 1, g.FLOAT, false, 0, 0)
   g.drawArrays(g.LINES, 0, lineCount)
+
+  // 重要连线上的流动光点
+  if (flowCount > 0) {
+    g.useProgram(progFlow)
+    g.uniformMatrix3fv(g.getUniformLocation(progFlow, 'uRot'), false, m)
+    g.uniform1f(g.getUniformLocation(progFlow, 'uScale'), breath)
+    g.uniform2f(g.getUniformLocation(progFlow, 'uAspect'), aspect, 1)
+    g.uniform1f(g.getUniformLocation(progFlow, 'uTime'), t)
+    g.uniform1f(g.getUniformLocation(progFlow, 'uPointSize'), pointSize * dpr * 1.6)
+    g.uniform3fv(g.getUniformLocation(progFlow, 'uColorHot'), pal.hot)
+    // 交错布局：每条连线 7 个 float（A xyz + B xyz + seed）
+    const stride = 7 * 4
+    g.bindBuffer(g.ARRAY_BUFFER, flowBuf)
+    const aA = g.getAttribLocation(progFlow, 'aA')
+    g.enableVertexAttribArray(aA)
+    g.vertexAttribPointer(aA, 3, g.FLOAT, false, stride, 0)
+    const aB = g.getAttribLocation(progFlow, 'aB')
+    g.enableVertexAttribArray(aB)
+    g.vertexAttribPointer(aB, 3, g.FLOAT, false, stride, 12)
+    const aSeed = g.getAttribLocation(progFlow, 'aSeed')
+    g.enableVertexAttribArray(aSeed)
+    g.vertexAttribPointer(aSeed, 1, g.FLOAT, false, stride, 24)
+    g.drawArrays(g.POINTS, 0, flowCount)
+  }
 
   // 节点
   g.useProgram(progPoint)
@@ -347,6 +468,33 @@ function stop() {
   cancelAnimationFrame(raf)
 }
 
+function onPointerDown(e: PointerEvent) {
+  dragging = true
+  lastX = e.clientX
+  lastY = e.clientY
+  velYaw = 0
+  velPitch = 0
+  ;(e.currentTarget as HTMLCanvasElement).setPointerCapture?.(e.pointerId)
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!dragging) return
+  const dx = e.clientX - lastX
+  const dy = e.clientY - lastY
+  lastX = e.clientX
+  lastY = e.clientY
+  // 左右拖动转圈，上下拖动改俯仰
+  dragYaw += dx * 0.006
+  dragPitch = clampPitch(dragPitch + dy * 0.005)
+  velYaw = dx * 0.0016
+  velPitch = dy * 0.0013
+}
+
+function onPointerUp(e: PointerEvent) {
+  dragging = false
+  ;(e.currentTarget as HTMLCanvasElement).releasePointerCapture?.(e.pointerId)
+}
+
 onMounted(() => {
   const el = canvas.value
   if (!el) return
@@ -355,6 +503,8 @@ onMounted(() => {
   gl = ctx
   progPoint = compile(VS_POINT, FS_POINT)
   progLine = compile(VS_LINE, FS_LINE)
+  progFlow = compile(VS_FLOW, FS_FLOW)
+  flowBuf = gl.createBuffer()
   nodeBuf = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf)
   gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW)
@@ -363,6 +513,12 @@ onMounted(() => {
   gl.bufferData(gl.ARRAY_BUFFER, importanceArray(MAX_NODES), gl.DYNAMIC_DRAW)
   linePosBuf = gl.createBuffer()
   lineImpBuf = gl.createBuffer()
+  lineTBuf = gl.createBuffer()
+
+  el.addEventListener('pointerdown', onPointerDown)
+  el.addEventListener('pointermove', onPointerMove)
+  el.addEventListener('pointerup', onPointerUp)
+  el.addEventListener('pointercancel', onPointerUp)
 
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
   if (reduced) {
@@ -373,7 +529,14 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(stop)
+onBeforeUnmount(() => {
+  stop()
+  const el = canvas.value
+  el?.removeEventListener('pointerdown', onPointerDown)
+  el?.removeEventListener('pointermove', onPointerMove)
+  el?.removeEventListener('pointerup', onPointerUp)
+  el?.removeEventListener('pointercancel', onPointerUp)
+})
 
 // 重要账号变化：重算节点权重与连线亮度（索引就是账号下标）
 watch(
@@ -403,5 +566,10 @@ watch(
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.aa-neural-canvas:active {
+  cursor: grabbing;
 }
 </style>

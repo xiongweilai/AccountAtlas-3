@@ -18,7 +18,8 @@
         align-items: center;
       }
       .stage { position: relative; width: min(760px, 100vw); height: 470px; margin-top: 20px; }
-      canvas { display: block; width: 100%; height: 100%; }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+      canvas:active { cursor: grabbing; }
       .empty {
         position: absolute;
         inset: 0;
@@ -160,23 +161,53 @@ void main() {
   gl_FragColor = vec4(col * (1.15 + vImp * 1.0), alpha);
 }`
       const VS_LINE = `
-attribute vec3 aPos; attribute float aImp;
+attribute vec3 aPos; attribute float aImp; attribute float aT;
 uniform mat3 uRot; uniform float uScale; uniform vec2 uAspect;
-varying float vDepth; varying float vImp;
+varying float vDepth; varying float vImp; varying float vT;
 void main() {
   vec3 p = uRot * (aPos * uScale);
   float persp = 2.4 / (3.2 - p.z);
   gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
-  vDepth = p.z; vImp = aImp;
+  vDepth = p.z; vImp = aImp; vT = aT;
 }`
       const FS_LINE = `
 precision mediump float;
-varying float vDepth; varying float vImp;
-uniform vec3 uColorBase; uniform vec3 uColorHot;
+varying float vDepth; varying float vImp; varying float vT;
+uniform vec3 uColorBase; uniform vec3 uColorHot; uniform float uTime;
 void main() {
   float depth01 = (vDepth + 1.0) * 0.5;
-  vec3 col = mix(uColorBase, uColorHot, vImp);
-  gl_FragColor = vec4(col, (0.20 + depth01 * 0.38) * (0.9 + vImp * 0.9));
+  float wave = sin((vT * 3.0 - uTime * 0.9) * 6.2831853);
+  float flow = smoothstep(0.35, 1.0, wave * 0.5 + 0.5);
+  vec3 col = mix(uColorBase, uColorHot, vImp * (0.35 + flow * 0.65));
+  float alpha = (0.20 + depth01 * 0.38) * (0.9 + vImp * 0.9) + vImp * flow * 0.55;
+  gl_FragColor = vec4(col, alpha);
+}`
+
+      const VS_FLOW = `
+attribute vec3 aA; attribute vec3 aB; attribute float aSeed;
+uniform mat3 uRot; uniform float uScale; uniform vec2 uAspect;
+uniform float uTime; uniform float uPointSize;
+varying float vDepth;
+void main() {
+  float ph = fract(uTime * 0.42 + aSeed);
+  vec3 p = uRot * (mix(aA, aB, ph) * uScale);
+  float persp = 2.4 / (3.2 - p.z);
+  gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
+  vDepth = p.z;
+  float depthScale = 0.55 + (p.z + 1.0) * 0.38;
+  gl_PointSize = uPointSize * 0.55 * depthScale;
+}`
+      const FS_FLOW = `
+precision mediump float;
+varying float vDepth;
+uniform vec3 uColorHot;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+  float glow = pow(smoothstep(1.0, 0.0, r), 1.8);
+  float depth01 = (vDepth + 1.0) * 0.5;
+  gl_FragColor = vec4(uColorHot * 1.6, glow * (0.55 + depth01 * 0.45));
 }`
 
       const canvas = document.getElementById('c')
@@ -187,6 +218,15 @@ void main() {
 
       let accounts = 0
       let important = new Set()
+      let dragging = false
+      let autoYaw = 0
+      let dragYaw = 0
+      let dragPitch = 0
+      let velYaw = 0
+      let velPitch = 0
+      let lastX = 0
+      let lastY = 0
+      let lastTs = 0
       let visible = 0
       let builtFor = -1
       let lineCount = 0
@@ -204,6 +244,9 @@ void main() {
       }
       const progPoint = compile(VS_POINT, FS_POINT)
       const progLine = compile(VS_LINE, FS_LINE)
+      const progFlow = compile(VS_FLOW, FS_FLOW)
+      const flowBuf = gl.createBuffer()
+      let flowCount = 0
 
       const nodeBuf = gl.createBuffer()
       gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf)
@@ -221,26 +264,65 @@ void main() {
 
       const linePosBuf = gl.createBuffer()
       const lineImpBuf = gl.createBuffer()
+      const lineTBuf = gl.createBuffer()
 
       function buildEdges(n) {
         const pairs = edgesFor(n)
         lineCount = pairs.length * 2
         const pos = new Float32Array(lineCount * 3)
         const imp = new Float32Array(lineCount)
+        const tArr = new Float32Array(lineCount)
         pairs.forEach(([a, b], i) => {
           pos[i * 6] = points[a * 3]; pos[i * 6 + 1] = points[a * 3 + 1]; pos[i * 6 + 2] = points[a * 3 + 2]
           pos[i * 6 + 3] = points[b * 3]; pos[i * 6 + 4] = points[b * 3 + 1]; pos[i * 6 + 5] = points[b * 3 + 2]
           const hot = Math.max(important.has(a) ? 1 : 0, important.has(b) ? 1 : 0)
           imp[i * 2] = hot; imp[i * 2 + 1] = hot
+          tArr[i * 2] = 0; tArr[i * 2 + 1] = 1
         })
         gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf)
         gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, lineImpBuf)
         gl.bufferData(gl.ARRAY_BUFFER, imp, gl.DYNAMIC_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, lineTBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, tArr, gl.DYNAMIC_DRAW)
+
+        const flowVerts = []
+        pairs.forEach(([a, b], i) => {
+          const hot = Math.max(important.has(a) ? 1 : 0, important.has(b) ? 1 : 0)
+          if (hot < 0.5) return
+          flowVerts.push(
+            points[a * 3], points[a * 3 + 1], points[a * 3 + 2],
+            points[b * 3], points[b * 3 + 1], points[b * 3 + 2],
+            ((i * 0.37) % 1)
+          )
+        })
+        flowCount = flowVerts.length / 7
+        gl.bindBuffer(gl.ARRAY_BUFFER, flowBuf)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(flowVerts), gl.DYNAMIC_DRAW)
         builtFor = n
       }
 
       const BASE = [0.34, 0.58, 0.95], HOT = [0.88, 0.97, 1.0]
+
+      canvas.addEventListener('pointerdown', (e) => {
+        dragging = true
+        lastX = e.clientX; lastY = e.clientY
+        velYaw = 0; velPitch = 0
+        canvas.setPointerCapture?.(e.pointerId)
+      })
+      canvas.addEventListener('pointermove', (e) => {
+        if (!dragging) return
+        const dx = e.clientX - lastX, dy = e.clientY - lastY
+        lastX = e.clientX; lastY = e.clientY
+        dragYaw += dx * 0.006
+        dragPitch = Math.max(-1.15, Math.min(1.15, dragPitch + dy * 0.005))
+        velYaw = dx * 0.0016
+        velPitch = dy * 0.0013
+      })
+      canvas.addEventListener('pointerup', (e) => {
+        dragging = false
+        canvas.releasePointerCapture?.(e.pointerId)
+      })
 
       function frame(ts) {
         if (!start) start = ts
@@ -263,8 +345,19 @@ void main() {
         if (n < 1) { requestAnimationFrame(frame); return }
 
         const breath = 1 + Math.sin(t * 1.05) * 0.055
-        const yaw = t * 0.5
-        const pitch = Math.sin(t * 0.32) * 0.28
+        const dt = lastTs ? Math.min(0.06, (ts - lastTs) / 1000) : 0
+        lastTs = ts
+        if (!dragging) {
+          autoYaw += 0.5 * dt
+          dragYaw += velYaw
+          dragPitch = Math.max(-1.15, Math.min(1.15, dragPitch + velPitch))
+          velYaw *= 0.94
+          velPitch *= 0.94
+          if (Math.abs(velYaw) < 0.0002) velYaw = 0
+          if (Math.abs(velPitch) < 0.0002) velPitch = 0
+        }
+        const yaw = autoYaw + dragYaw
+        const pitch = Math.sin(t * 0.32) * 0.18 + dragPitch
         const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
         const ry = [cy, 0, -sy, 0, 1, 0, sy, 0, cy]
         const rx = [1, 0, 0, 0, cp, -sp, 0, sp, cp]
@@ -285,13 +378,36 @@ void main() {
         gl.uniform2f(gl.getUniformLocation(progLine, 'uAspect'), aspect, 1)
         gl.uniform3fv(gl.getUniformLocation(progLine, 'uColorBase'), BASE)
         gl.uniform3fv(gl.getUniformLocation(progLine, 'uColorHot'), HOT)
+        gl.uniform1f(gl.getUniformLocation(progLine, 'uTime'), t)
         gl.bindBuffer(gl.ARRAY_BUFFER, linePosBuf)
         const lp = gl.getAttribLocation(progLine, 'aPos')
         gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 0, 0)
         gl.bindBuffer(gl.ARRAY_BUFFER, lineImpBuf)
         const li = gl.getAttribLocation(progLine, 'aImp')
         gl.enableVertexAttribArray(li); gl.vertexAttribPointer(li, 1, gl.FLOAT, false, 0, 0)
+        gl.bindBuffer(gl.ARRAY_BUFFER, lineTBuf)
+        const lt = gl.getAttribLocation(progLine, 'aT')
+        gl.enableVertexAttribArray(lt); gl.vertexAttribPointer(lt, 1, gl.FLOAT, false, 0, 0)
         gl.drawArrays(gl.LINES, 0, lineCount)
+
+        if (flowCount > 0) {
+          gl.useProgram(progFlow)
+          gl.uniformMatrix3fv(gl.getUniformLocation(progFlow, 'uRot'), false, m)
+          gl.uniform1f(gl.getUniformLocation(progFlow, 'uScale'), breath)
+          gl.uniform2f(gl.getUniformLocation(progFlow, 'uAspect'), aspect, 1)
+          gl.uniform1f(gl.getUniformLocation(progFlow, 'uTime'), t)
+          gl.uniform1f(gl.getUniformLocation(progFlow, 'uPointSize'), pointSize * dpr * 1.6)
+          gl.uniform3fv(gl.getUniformLocation(progFlow, 'uColorHot'), HOT)
+          const stride = 7 * 4
+          gl.bindBuffer(gl.ARRAY_BUFFER, flowBuf)
+          const fA = gl.getAttribLocation(progFlow, 'aA')
+          gl.enableVertexAttribArray(fA); gl.vertexAttribPointer(fA, 3, gl.FLOAT, false, stride, 0)
+          const fB = gl.getAttribLocation(progFlow, 'aB')
+          gl.enableVertexAttribArray(fB); gl.vertexAttribPointer(fB, 3, gl.FLOAT, false, stride, 12)
+          const fS = gl.getAttribLocation(progFlow, 'aSeed')
+          gl.enableVertexAttribArray(fS); gl.vertexAttribPointer(fS, 1, gl.FLOAT, false, stride, 24)
+          gl.drawArrays(gl.POINTS, 0, flowCount)
+        }
 
         gl.useProgram(progPoint)
         gl.uniformMatrix3fv(gl.getUniformLocation(progPoint, 'uRot'), false, m)
@@ -326,12 +442,12 @@ void main() {
         sync()
       })
       document.getElementById('plus').addEventListener('click', () => { accounts = Math.min(60, accounts + 1); sync() })
+      let starCursor = 0
       document.getElementById('star').addEventListener('click', () => {
-        // 随机把一个可见账号标为"重要"，再点一次取消
-        const pool = []
-        for (let i = 0; i < accounts; i++) pool.push(i)
-        if (!pool.length) return
-        const pick = pool[Math.floor(Math.random() * pool.length)]
+        // 依次点亮可见账号；已经点亮的先取消再往后走
+        if (!accounts) return
+        const pick = starCursor % accounts
+        starCursor += 1
         if (important.has(pick)) important.delete(pick)
         else important.add(pick)
         uploadImportance()
