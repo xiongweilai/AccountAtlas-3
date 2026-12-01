@@ -17,6 +17,8 @@ const todos = ref<DerivedTodo[]>([])
  * 想换别的规则（比如收藏、指定 ID），只改这一行即可。
  */
 const importantAccounts = ref<number[]>([])
+/** 账号名：球上 hover 时显示 */
+const accountLabels = ref<string[]>([])
 
 const centers = [
   { path: '/emails', title: '邮箱中心', desc: '邮箱、用途与关联', icon: 'mdi-email-outline', color: '#3478F6' },
@@ -43,6 +45,7 @@ onMounted(async () => {
       emails: emails.length,
       incomplete: accounts.filter((a) => a.register_status !== 'completed').length
     }
+    accountLabels.value = accounts.map((a) => a.nickname || '未命名账号')
     importantAccounts.value = accounts
       .map((a, i) => (a.twofa_status === 'enabled' ? i : -1))
       .filter((i) => i >= 0)
@@ -79,11 +82,17 @@ onMounted(async () => {
         </div>
       </template>
       <template v-else>
-        <NeuralSphere :count="counts.accounts" :important="importantAccounts" :height="300" />
+        <NeuralSphere
+          :count="counts.accounts"
+          :important="importantAccounts"
+          :labels="accountLabels"
+          :height="300"
+        />
         <div class="aa-neural-caption">
           <span>{{ counts.accounts }} 个账号 · {{ counts.software }} 个软件</span>
           <span class="aa-field-hint">
             网络随账号增长<template v-if="importantAccounts.length"> · {{ importantAccounts.length }} 个高价值账号更亮</template>
+            · 悬停查看账号名
           </span>
         </div>
       </template>

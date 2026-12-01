@@ -51,6 +51,16 @@
         box-shadow: 0 10px 30px rgba(125, 211, 252, 0.25);
       }
       .cta:hover { transform: translateY(-1px); }
+      .tip {
+        position: absolute; left: 0; top: 0; transform: translate(-50%, -140%);
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 6px 10px; border-radius: 8px;
+        background: rgba(12, 20, 36, 0.92); border: 1px solid rgba(125, 211, 252, 0.35);
+        color: #dbeafe; font-size: 12px; white-space: nowrap; pointer-events: none;
+        opacity: 0; transition: opacity 0.12s ease; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 3;
+      }
+      .tip.show { opacity: 1; }
+      .tip-dot { width: 6px; height: 6px; border-radius: 50%; background: #7dd3fc; box-shadow: 0 0 8px #7dd3fc; }
       .hud {
         width: min(760px, 100vw);
         display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
@@ -68,6 +78,7 @@
   <body>
     <div class="stage">
       <canvas id="c"></canvas>
+      <div class="tip" id="tip"><span class="tip-dot"></span><span id="tip-text"></span></div>
       <div class="empty" id="empty">
         <h1>添加你的第一个软件账号吧！</h1>
         <p>每多一个账号，这张网络就长大一点。</p>
@@ -216,6 +227,14 @@ void main() {
       const slider = document.getElementById('slider')
       const label = document.getElementById('label')
 
+      const LABELS = ['GitHub · 主力号', 'Google', 'Steam', 'Discord', 'Notion', '微博', '知乎', 'B站',
+        '腾讯云', '淘宝', 'AWS', 'Cloudflare', 'Figma', 'Slack', 'X', 'Telegram', 'Netflix', 'Spotify',
+        'Apple', 'Microsoft', '阿里云', '飞书', '小红书', '抖音', 'Gitee', 'PayPal', 'Stripe', 'Dropbox',
+        'OpenAI', 'Claude', 'Adobe', 'Nintendo', 'PlayStation', 'Riot', 'Docker Hub', 'Vercel']
+      const labelOf = (i) => LABELS[i % LABELS.length]
+      const tipEl = document.getElementById('tip')
+      const tipTextEl = document.getElementById('tip-text')
+
       let accounts = 0
       let important = new Set()
       let dragging = false
@@ -304,14 +323,61 @@ void main() {
 
       const BASE = [0.34, 0.58, 0.95], HOT = [0.88, 0.97, 1.0]
 
+      let lastM = null, lastBreath = 1, lastAspect = 1, lastW = 0, lastH = 0
+      let hoverIdx = -1
+      let pinUntil = 0
+
+      function projectNode(i) {
+        if (!lastM) return null
+        const m = lastM
+        const px = points[i * 3] * lastBreath, py = points[i * 3 + 1] * lastBreath, pz = points[i * 3 + 2] * lastBreath
+        const x = m[0] * px + m[1] * py + m[2] * pz
+        const y = m[3] * px + m[4] * py + m[5] * pz
+        const z = m[6] * px + m[7] * py + m[8] * pz
+        const persp = 2.4 / (3.2 - z)
+        return { x: lastW / 2 + ((x * persp * lastAspect) * lastW) / 2, y: lastH / 2 - ((y * persp) * lastH) / 2, z }
+      }
+
+      function pickAt(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect()
+        const mx = clientX - rect.left, my = clientY - rect.top
+        const n = Math.max(0, Math.round(visible))
+        let best = -1, bestScore = 22
+        for (let i = 0; i < n; i++) {
+          const p = projectNode(i)
+          if (!p) continue
+          const score = Math.hypot(p.x - mx, p.y - my) - (p.z + 1) * 4
+          if (score < bestScore) { bestScore = score; best = i }
+        }
+        return best
+      }
+
+      function setHover(i) {
+        if (i === hoverIdx) return
+        hoverIdx = i
+        tipEl.classList.toggle('show', i >= 0)
+        canvas.style.cursor = i >= 0 ? 'pointer' : 'grab'
+        if (i >= 0) tipTextEl.textContent = labelOf(i)
+      }
+
+      function moveTip() {
+        if (hoverIdx < 0) return
+        const p = projectNode(hoverIdx)
+        if (!p) return
+        tipEl.style.left = p.x + 'px'
+        tipEl.style.top = p.y + 'px'
+      }
+
       canvas.addEventListener('pointerdown', (e) => {
         dragging = true
         lastX = e.clientX; lastY = e.clientY
         velYaw = 0; velPitch = 0
+        const hit = pickAt(e.clientX, e.clientY)
+        if (hit >= 0) { setHover(hit); pinUntil = performance.now() + 3200 }
         canvas.setPointerCapture?.(e.pointerId)
       })
       canvas.addEventListener('pointermove', (e) => {
-        if (!dragging) return
+        if (!dragging) { setHover(pickAt(e.clientX, e.clientY)); moveTip(); return }
         const dx = e.clientX - lastX, dy = e.clientY - lastY
         lastX = e.clientX; lastY = e.clientY
         dragYaw += dx * 0.006
@@ -322,6 +388,9 @@ void main() {
       canvas.addEventListener('pointerup', (e) => {
         dragging = false
         canvas.releasePointerCapture?.(e.pointerId)
+      })
+      canvas.addEventListener('pointerleave', () => {
+        if (performance.now() > pinUntil) setHover(-1)
       })
 
       function frame(ts) {
@@ -368,8 +437,10 @@ void main() {
           m[r * 3 + c] = s
         }
         const aspect = h / w
+        lastM = m; lastBreath = breath; lastAspect = aspect; lastW = w; lastH = h
         const pointSize = Math.min(w, h) * 0.024 * Math.min(1.6, Math.max(0.8, 900 / Math.max(w, 1)))
 
+        if (hoverIdx >= 0) moveTip()
         if (builtFor !== n) buildEdges(n)
 
         gl.useProgram(progLine)

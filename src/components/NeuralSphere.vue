@@ -18,12 +18,28 @@ const props = withDefaults(
     height?: number
     /** 需要高亮的账号下标（从 0 开始，对应第 N 个账号） */
     important?: number[]
+    /** 账号名，按账号顺序；hover 时显示 */
+    labels?: string[]
     dark?: boolean
   }>(),
   { height: 320, important: () => [] }
 )
 
 const canvas = ref<HTMLCanvasElement | null>(null)
+const tipEl = ref<HTMLDivElement | null>(null)
+const tipVisible = ref(false)
+const tipText = ref('')
+
+/** 当前 hover 的节点（账号下标），-1 表示没有 */
+let hoverIdx = -1
+/** 触摸点按：短暂固定显示 */
+let pinUntil = 0
+/** 每帧记录投影参数，供鼠标命中检测复用 */
+let lastMatrix: Float32Array | null = null
+let lastBreath = 1
+let lastAspect = 1
+let lastW = 0
+let lastH = 0
 
 const MAX_NODES = 256
 const K_NEIGHBORS = 3
@@ -98,12 +114,14 @@ function edgesFor(n: number): [number, number][] {
 const VS_POINT = `
 attribute vec3 aPos;
 attribute float aImp;
+attribute float aHover;
 uniform mat3 uRot;
 uniform float uScale;
 uniform vec2 uAspect;
 uniform float uPointSize;
 varying float vDepth;
 varying float vImp;
+varying float vHover;
 void main() {
   vec3 p = uRot * (aPos * uScale);
   float camZ = 3.2;
@@ -111,14 +129,16 @@ void main() {
   gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
   vDepth = p.z;
   vImp = aImp;
+  vHover = aHover;
   float depthScale = 0.55 + (p.z + 1.0) * 0.38;
-  gl_PointSize = uPointSize * depthScale * (0.85 + aImp * 1.15) * (0.85 + (uScale - 0.945) * 2.8);
+  gl_PointSize = uPointSize * depthScale * (0.85 + aImp * 1.15) * (0.85 + (uScale - 0.945) * 2.8) * (1.0 + aHover * 1.0);
 }`
 
 const FS_POINT = `
 precision mediump float;
 varying float vDepth;
 varying float vImp;
+varying float vHover;
 uniform vec3 uColorBase;
 uniform vec3 uColorHot;
 void main() {
@@ -129,7 +149,8 @@ void main() {
   float glow = pow(core, 2.0);
   float depth01 = (vDepth + 1.0) * 0.5;
   vec3 col = mix(uColorBase, uColorHot, vImp);
-  float alpha = glow * (0.55 + depth01 * 0.45) * (0.85 + vImp * 1.2);
+  float alpha = glow * (0.55 + depth01 * 0.45) * (0.85 + vImp * 1.2) * (1.0 + vHover * 0.8);
+  col = mix(col, vec3(1.0), vHover * 0.6);
   gl_FragColor = vec4(col * (1.15 + vImp * 1.0), alpha);
 }`
 
@@ -212,6 +233,7 @@ let progPoint: WebGLProgram | null = null
 let progLine: WebGLProgram | null = null
 let nodeBuf: WebGLBuffer | null = null
 let impBuf: WebGLBuffer | null = null
+let hoverBuf: WebGLBuffer | null = null
 let linePosBuf: WebGLBuffer | null = null
 let lineImpBuf: WebGLBuffer | null = null
 let lineTBuf: WebGLBuffer | null = null
@@ -384,9 +406,19 @@ function frame(ts: number) {
   }
 
   const aspect = h / w
+  lastMatrix = m
+  lastBreath = breath
+  lastAspect = aspect
+  lastW = w
+  lastH = h
   const minSide = Math.min(w, h)
   const pointSize = minSide * 0.024 * (w > 0 ? Math.min(1.6, Math.max(0.8, 900 / Math.max(w, 1))) : 1)
   const pal = palette()
+
+  if (hoverIdx >= 0) {
+    if (performance.now() > pinUntil && !dragging && hoverIdx >= n) setHover(-1)
+    else updateTipPosition()
+  }
 
   // 连线
   if (builtEdgesFor !== n) buildEdges(n)
@@ -451,6 +483,10 @@ function frame(ts: number) {
   const aImpP = g.getAttribLocation(progPoint, 'aImp')
   g.enableVertexAttribArray(aImpP)
   g.vertexAttribPointer(aImpP, 1, g.FLOAT, false, 0, 0)
+  g.bindBuffer(g.ARRAY_BUFFER, hoverBuf)
+  const aHoverP = g.getAttribLocation(progPoint, 'aHover')
+  g.enableVertexAttribArray(aHoverP)
+  g.vertexAttribPointer(aHoverP, 1, g.FLOAT, false, 0, 0)
   g.drawArrays(g.POINTS, 0, n)
 
   raf = requestAnimationFrame(frame)
@@ -468,8 +504,80 @@ function stop() {
   cancelAnimationFrame(raf)
 }
 
+/** 把节点投影到屏幕坐标（与着色器同一套变换） */
+function projectNode(i: number): { x: number; y: number; z: number } | null {
+  if (!lastMatrix) return null
+  const m = lastMatrix
+  const px = points[i * 3] * lastBreath
+  const py = points[i * 3 + 1] * lastBreath
+  const pz = points[i * 3 + 2] * lastBreath
+  const x = m[0] * px + m[1] * py + m[2] * pz
+  const y = m[3] * px + m[4] * py + m[5] * pz
+  const z = m[6] * px + m[7] * py + m[8] * pz
+  const persp = 2.4 / (3.2 - z)
+  return {
+    x: lastW / 2 + ((x * persp * lastAspect) * lastW) / 2,
+    y: lastH / 2 - ((y * persp) * lastH) / 2,
+    z
+  }
+}
+
+function setHover(idx: number) {
+  if (idx === hoverIdx) return
+  hoverIdx = idx
+  const arr = new Float32Array(MAX_NODES)
+  if (idx >= 0) arr[idx] = 1
+  if (gl) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, hoverBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW)
+  }
+  const el = canvas.value
+  if (el) el.style.cursor = idx >= 0 ? 'pointer' : 'grab'
+  tipVisible.value = idx >= 0
+  tipText.value = idx >= 0 ? props.labels?.[idx] || `账号 ${idx + 1}` : ''
+}
+
+/** 找出光标附近的节点 */
+function pickAt(clientX: number, clientY: number): number {
+  const el = canvas.value
+  if (!el) return -1
+  const rect = el.getBoundingClientRect()
+  const mx = clientX - rect.left
+  const my = clientY - rect.top
+  const n = Math.max(0, Math.round(visible))
+  let best = -1
+  let bestD = 22 // 命中半径（CSS px）
+  for (let i = 0; i < n; i++) {
+    const p = projectNode(i)
+    if (!p) continue
+    const d = Math.hypot(p.x - mx, p.y - my)
+    // 前方的点优先一点，避免背面的点抢命中
+    const score = d - (p.z + 1) * 4
+    if (score < bestD) {
+      bestD = score
+      best = i
+    }
+  }
+  return best
+}
+
+function updateTipPosition() {
+  const el = tipEl.value
+  if (!el || hoverIdx < 0) return
+  const p = projectNode(hoverIdx)
+  if (!p) return
+  el.style.left = `${p.x}px`
+  el.style.top = `${p.y}px`
+}
+
 function onPointerDown(e: PointerEvent) {
   dragging = true
+  // 触摸没有 hover：按下就先选中，松手后保留一会儿
+  const hit = pickAt(e.clientX, e.clientY)
+  if (hit >= 0) {
+    setHover(hit)
+    pinUntil = performance.now() + 3200
+  }
   lastX = e.clientX
   lastY = e.clientY
   velYaw = 0
@@ -478,7 +586,12 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function onPointerMove(e: PointerEvent) {
-  if (!dragging) return
+  if (!dragging) {
+    // 未拖动时做 hover 命中
+    setHover(pickAt(e.clientX, e.clientY))
+    updateTipPosition()
+    return
+  }
   const dx = e.clientX - lastX
   const dy = e.clientY - lastY
   lastX = e.clientX
@@ -495,6 +608,11 @@ function onPointerUp(e: PointerEvent) {
   ;(e.currentTarget as HTMLCanvasElement).releasePointerCapture?.(e.pointerId)
 }
 
+function onPointerLeave() {
+  // 鼠标离开画布：除非刚点过（触摸场景），否则收起浮层
+  if (performance.now() > pinUntil) setHover(-1)
+}
+
 onMounted(() => {
   const el = canvas.value
   if (!el) return
@@ -509,6 +627,9 @@ onMounted(() => {
   gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf)
   gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW)
   impBuf = gl.createBuffer()
+  hoverBuf = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, hoverBuf)
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(MAX_NODES), gl.DYNAMIC_DRAW)
   gl.bindBuffer(gl.ARRAY_BUFFER, impBuf)
   gl.bufferData(gl.ARRAY_BUFFER, importanceArray(MAX_NODES), gl.DYNAMIC_DRAW)
   linePosBuf = gl.createBuffer()
@@ -519,6 +640,7 @@ onMounted(() => {
   el.addEventListener('pointermove', onPointerMove)
   el.addEventListener('pointerup', onPointerUp)
   el.addEventListener('pointercancel', onPointerUp)
+  el.addEventListener('pointerleave', onPointerLeave)
 
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
   if (reduced) {
@@ -536,6 +658,7 @@ onBeforeUnmount(() => {
   el?.removeEventListener('pointermove', onPointerMove)
   el?.removeEventListener('pointerup', onPointerUp)
   el?.removeEventListener('pointercancel', onPointerUp)
+  el?.removeEventListener('pointerleave', onPointerLeave)
 })
 
 // 重要账号变化：重算节点权重与连线亮度（索引就是账号下标）
@@ -553,6 +676,10 @@ watch(
 <template>
   <div class="aa-neural" :style="{ height: `${height}px` }">
     <canvas ref="canvas" class="aa-neural-canvas" aria-hidden="true" />
+    <div ref="tipEl" class="aa-neural-tip" :class="{ show: tipVisible }">
+      <span class="aa-neural-tip-dot" />
+      <span>{{ tipText }}</span>
+    </div>
   </div>
 </template>
 
@@ -571,5 +698,36 @@ watch(
 }
 .aa-neural-canvas:active {
   cursor: grabbing;
+}
+.aa-neural-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -140%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(12, 20, 36, 0.92);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  color: #dbeafe;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 2;
+}
+.aa-neural-tip.show {
+  opacity: 1;
+}
+.aa-neural-tip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7dd3fc;
+  box-shadow: 0 0 8px #7dd3fc;
 }
 </style>
