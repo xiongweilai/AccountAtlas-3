@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>数字神经网络 · 预览</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(1200px 800px at 50% 30%, #101a33 0%, #0a0f1c 55%, #070a12 100%);
+        color: #e8eefc;
+        font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans SC', sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .stage {
+        position: relative;
+        width: min(760px, 100vw);
+        height: 460px;
+        margin-top: 24px;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      /* 空态：一个大大的欢迎语 */
+      .empty {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px;
+        transition: opacity 0.5s ease, transform 0.5s ease;
+      }
+      .empty.hide {
+        opacity: 0;
+        transform: scale(0.96);
+        pointer-events: none;
+      }
+      .empty h1 {
+        font-size: clamp(24px, 5vw, 34px);
+        line-height: 1.35;
+        margin: 0 0 10px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        background: linear-gradient(100deg, #7dd3fc, #a78bfa 60%, #f0abfc);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .empty p {
+        margin: 0 0 22px;
+        color: #93a4c4;
+        font-size: 14px;
+      }
+      .cta {
+        border: 0;
+        cursor: pointer;
+        padding: 12px 22px;
+        border-radius: 999px;
+        font-size: 15px;
+        font-weight: 600;
+        color: #04121f;
+        background: linear-gradient(100deg, #7dd3fc, #a78bfa);
+        box-shadow: 0 10px 30px rgba(125, 211, 252, 0.25);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+      }
+      .cta:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 14px 34px rgba(125, 211, 252, 0.35);
+      }
+      .hud {
+        width: min(760px, 100vw);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 16px 26px;
+        color: #8ea2c6;
+        font-size: 13px;
+      }
+      .hud input[type='range'] {
+        flex: 1;
+        accent-color: #7dd3fc;
+      }
+      .count {
+        min-width: 78px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: #dbe7ff;
+      }
+      .ghost {
+        background: transparent;
+        border: 1px solid #26344f;
+        color: #9fb2d1;
+        border-radius: 8px;
+        padding: 6px 10px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <canvas id="c"></canvas>
+      <div class="empty" id="empty">
+        <h1>添加你的第一个软件账号吧！</h1>
+        <p>每多一个账号，这张网络就长大一点。</p>
+        <button class="cta" id="add">添加软件</button>
+      </div>
+    </div>
+
+    <div class="hud">
+      <span>模拟账号数</span>
+      <input id="slider" type="range" min="0" max="60" value="0" />
+      <span class="count" id="label">0 个账号</span>
+      <button class="ghost" id="plus">+1</button>
+      <button class="ghost" id="reset">清空</button>
+    </div>
+
+    <script>
+      // ───────────────── 与 Vue 组件同一套算法 ─────────────────
+      const MAX_NODES = 256
+      const K_NEIGHBORS = 3
+      const MAX_CHORD = 0.75
+      const canvas = document.getElementById('c')
+      const ctx = canvas.getContext('2d')
+      const emptyEl = document.getElementById('empty')
+      const slider = document.getElementById('slider')
+      const label = document.getElementById('label')
+
+      let accounts = 0
+      let visible = 0
+      const target = () => (accounts === 0 ? 0 : Math.min(MAX_NODES, 24 + accounts * 8))
+
+      // Fibonacci 球面 + 位反转顺序：任意前 N 个都均匀铺满球面
+      function bitReverse(x, bits) {
+        let r = 0
+        for (let i = 0; i < bits; i++) { r = (r << 1) | (x & 1); x >>= 1 }
+        return r
+      }
+      const points = []
+      {
+        const ga = Math.PI * (3 - Math.sqrt(5))
+        const bits = Math.log2(MAX_NODES)
+        const fib = []
+        for (let i = 0; i < MAX_NODES; i++) {
+          const y = 1 - (i / (MAX_NODES - 1)) * 2
+          const r = Math.sqrt(Math.max(0, 1 - y * y))
+          const a = ga * i
+          fib.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r })
+        }
+        for (let i = 0; i < MAX_NODES; i++) points.push(fib[bitReverse(i, bits)])
+      }
+
+      // 邻居按当前节点数现算（位反转顺序下全局邻居表会失配）
+      const edgeCache = new Map()
+      function edgesFor(n) {
+        if (n < 2) return []
+        const cached = edgeCache.get(n)
+        if (cached) return cached
+        const pairs = []
+        const seen = new Set()
+        for (let i = 0; i < n; i++) {
+          const near = points
+            .slice(0, n)
+            .map((p, j) => ({ j, d: (p.x - points[i].x) ** 2 + (p.y - points[i].y) ** 2 + (p.z - points[i].z) ** 2 }))
+            .filter((o) => o.j !== i)
+            .sort((a, b) => a.d - b.d)
+            .slice(0, K_NEIGHBORS)
+          for (const o of near) {
+            if (o.d > MAX_CHORD * MAX_CHORD) continue
+            const key = i < o.j ? i + '-' + o.j : o.j + '-' + i
+            if (seen.has(key)) continue
+            seen.add(key)
+            pairs.push([Math.min(i, o.j), Math.max(i, o.j)])
+          }
+        }
+        edgeCache.set(n, pairs)
+        return pairs
+      }
+
+      const PAL = {
+        nodeFront: 'rgba(125, 211, 252, 0.95)',
+        nodeBack: 'rgba(129, 140, 248, 0.45)',
+        edge: '109, 176, 255',
+        core: 'rgba(56, 189, 248, 0.16)'
+      }
+
+      let start = 0
+      function frame(ts) {
+        if (!start) start = ts
+        const t = (ts - start) / 1000
+        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        const w = canvas.clientWidth
+        const h = canvas.clientHeight
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr)
+          canvas.height = Math.floor(h * dpr)
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        ctx.clearRect(0, 0, w, h)
+
+        visible += (target() - visible) * 0.06
+        if (Math.abs(target() - visible) < 0.5) visible = target()
+        const n = Math.floor(visible)
+
+        const cx = w / 2
+        const cy = h / 2
+        const grow = Math.min(1, n / MAX_NODES)
+        const R = Math.min(w, h) * (0.24 + grow * 0.16)
+
+        const ry = t * 0.45
+        const rx = Math.sin(t * 0.35) * 0.22
+        const cosY = Math.cos(ry), sinY = Math.sin(ry)
+        const cosX = Math.cos(rx), sinX = Math.sin(rx)
+
+        const proj = (p) => {
+          let x = p.x * cosY - p.z * sinY
+          let z = p.x * sinY + p.z * cosY
+          let y = p.y * cosX - z * sinX
+          z = p.y * sinX + z * cosX
+          const persp = 2.6 / (2.6 + z)
+          return { x: cx + x * R * persp, y: cy + y * R * persp, z, s: persp }
+        }
+
+        const pts = points.slice(0, Math.max(0, n)).map(proj)
+
+        if (n > 0) {
+          const limb = ctx.createRadialGradient(cx, cy, R * 0.72, cx, cy, R * 1.02)
+          limb.addColorStop(0, 'rgba(56, 189, 248, 0)')
+          limb.addColorStop(0.72, 'rgba(56, 189, 248, 0.07)')
+          limb.addColorStop(1, 'rgba(0,0,0,0)')
+          ctx.fillStyle = limb
+          ctx.beginPath()
+          ctx.arc(cx, cy, R * 1.02, 0, Math.PI * 2)
+          ctx.fill()
+
+          const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35)
+          glow.addColorStop(0, PAL.core)
+          glow.addColorStop(1, 'rgba(0,0,0,0)')
+          ctx.fillStyle = glow
+          ctx.beginPath()
+          ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2)
+          ctx.fill()
+
+          ctx.lineWidth = 1
+          for (const [a, b] of edgesFor(n)) {
+            const pa = pts[a], pb = pts[b]
+            const depth = (pa.z + pb.z) / 2
+            const alpha = 0.12 + (1 - (depth + 1) / 2) * 0.20 + 0.05 * Math.sin(t * 1.4 + a)
+            ctx.strokeStyle = 'rgba(' + PAL.edge + ',' + Math.max(0.04, alpha).toFixed(3) + ')'
+            ctx.beginPath()
+            ctx.moveTo(pa.x, pa.y)
+            ctx.lineTo(pb.x, pb.y)
+            ctx.stroke()
+          }
+
+          const order = pts.map((p, i) => ({ i, ...p })).sort((a, b) => a.z - b.z)
+          for (const p of order) {
+            const depth01 = (p.z + 1) / 2
+            const r = (1.4 + depth01 * 2.4) * p.s
+            const pulse = 0.85 + 0.15 * Math.sin(t * 2.2 + p.i * 0.7)
+            ctx.beginPath()
+            ctx.fillStyle = depth01 > 0.5 ? PAL.nodeFront : PAL.nodeBack
+            ctx.globalAlpha = (0.35 + depth01 * 0.65) * pulse
+            ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.globalAlpha = 1
+          }
+        }
+
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+
+      function sync() {
+        label.textContent = accounts + ' 个账号'
+        slider.value = String(accounts)
+        emptyEl.classList.toggle('hide', accounts > 0)
+      }
+
+      slider.addEventListener('input', () => {
+        accounts = Number(slider.value)
+        sync()
+      })
+      document.getElementById('add').addEventListener('click', () => {
+        accounts = Math.max(1, accounts + 1)
+        sync()
+      })
+      document.getElementById('plus').addEventListener('click', () => {
+        accounts = Math.min(60, accounts + 1)
+        sync()
+      })
+      document.getElementById('reset').addEventListener('click', () => {
+        accounts = 0
+        sync()
+      })
+      sync()
+    </script>
+  </body>
+</html>

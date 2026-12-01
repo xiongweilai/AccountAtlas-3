@@ -5,6 +5,7 @@ import { listAllAccounts, listAllEmails, listAllRelations, listSoftware, listTod
 import { listVaultItems } from '../lib/vaultApi'
 import { deriveTodos, type DerivedTodo } from '../lib/todos'
 import { useSessionStore } from '../stores/session'
+import NeuralSphere from '../components/NeuralSphere.vue'
 
 const router = useRouter()
 const session = useSessionStore()
@@ -56,6 +57,26 @@ onMounted(async () => {
       <v-btn icon="mdi-magnify" variant="flat" color="var(--aa-surface-2)" size="small" class="me-2" @click="router.push('/search')"  aria-label="搜索" />
       <v-btn icon="mdi-shield-check-outline" variant="flat" color="var(--aa-surface-2)" size="small" @click="router.push('/vault')"  aria-label="保险库" />
     </header>
+
+    <!-- 账号网络：账号越多，球越大越密 -->
+    <v-card class="aa-neural-card mb-6" :class="{ 'aa-neural-empty': counts.accounts === 0 }">
+      <template v-if="counts.accounts === 0">
+        <div class="aa-neural-empty-body">
+          <h2 class="aa-neural-title">添加你的第一个软件账号吧！</h2>
+          <p class="aa-subtitle mb-4">每多一个账号，这张网络就长大一点。</p>
+          <v-btn color="primary" rounded="pill" size="large" data-testid="home-add-first" @click="router.push('/software?new=1')">
+            添加软件
+          </v-btn>
+        </div>
+      </template>
+      <template v-else>
+        <NeuralSphere :count="counts.accounts" :height="300" />
+        <div class="aa-neural-caption">
+          <span>{{ counts.accounts }} 个账号 · {{ counts.software }} 个软件</span>
+          <span class="aa-field-hint">网络随账号增长</span>
+        </div>
+      </template>
+    </v-card>
 
     <v-card class="pa-5 mb-6">
       <div class="d-flex align-center justify-space-between mb-4">

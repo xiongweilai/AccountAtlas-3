@@ -752,3 +752,41 @@ html[data-theme='dark'] body {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* 首页数字神经网络：空态欢迎语 + 球体卡片 */
+.aa-neural-card {
+  position: relative;
+  overflow: hidden;
+  padding: 8px 8px 12px;
+  background:
+    radial-gradient(600px 260px at 50% -10%, rgba(56, 189, 248, 0.12), transparent 70%),
+    var(--aa-surface);
+}
+.aa-neural-empty {
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.aa-neural-empty-body {
+  text-align: center;
+  padding: 36px 20px;
+}
+.aa-neural-title {
+  font-size: clamp(20px, 5vw, 26px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  margin: 0 0 8px;
+  background: linear-gradient(100deg, #3478f6, #8b5cf6 60%, #d946ef);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.aa-neural-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 4px;
+  font-size: 12px;
+  color: var(--aa-text-2);
+}
