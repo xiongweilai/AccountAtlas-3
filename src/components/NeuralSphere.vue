@@ -1,61 +1,36 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 /**
- * 数字神经网络球
+ * 数字神经网络球（WebGL）
  *
- * 用法：<NeuralSphere :count="账号数" />
- *   - count = 0 时不画球，交给父组件显示欢迎语
- *   - count 越大，节点越多、连线越密、球体越大
+ * 真三维：节点在球面上有真实 z 坐标，透视投影 + 深度衰减 + 加法混合发光，
+ * 旋转时近处节点更大更亮、远处更小更暗，不是贴平面。
  *
- * 实现要点：
- *   · 节点位置用 Fibonacci 球面均匀分布，预计算最大数量；
- *     账号增加时只是"点亮"更多已存在的点，所以球面不会跳变。
- *   · 每个节点连最近的若干个邻居，形成网。
- *   · 整个球绕 Y 轴匀速自转 + 轻微 X 轴摆动，靠深度做大小/透明度衰减。
+ * 规模：节点数 = 24 + 账号数 × 8（上限 256）
+ * 呼吸：整个球半径轻微起伏，节点大小同步脉动
+ * 重要：props.important 里给出账号下标，对应节点明显更大更亮，连线也更亮
  */
 
 const props = withDefaults(
   defineProps<{
-    /** 账号数量，决定节点规模 */
     count: number
-    /** 画布高度（CSS 像素） */
     height?: number
-    /** 是否显示在深色背景上（不传则自动判断） */
+    /** 需要高亮的账号下标（从 0 开始，对应第 N 个账号） */
+    important?: number[]
     dark?: boolean
   }>(),
-  { height: 300 }
+  { height: 320, important: () => [] }
 )
 
 const canvas = ref<HTMLCanvasElement | null>(null)
-const reduced = ref(false)
-
-/** 节点数随账号增长：0 个账号也要有一点点"胚芽"，但为空时父组件不渲染 */
-const targetNodes = computed(() => {
-  const c = Math.max(0, props.count)
-  if (c === 0) return 0
-  // 最少 24 个点：太少会显成多边形而不是球
-  return Math.min(MAX_NODES, 24 + c * 8)
-})
 
 const MAX_NODES = 256
 const K_NEIGHBORS = 3
-/** 弦长上限（单位球）：超过就不连，避免连线横穿球心 */
 const MAX_CHORD = 0.75
 
-interface P3 {
-  x: number
-  y: number
-  z: number
-}
+/* ---------- 节点几何：Fibonacci 球面 + 位反转顺序 ---------- */
 
-/**
- * 节点位置：Fibonacci 球面 + 位反转顺序。
- *
- * 直接用斐波那契序列的前 N 个点会挤成"极冠"（球顶一小片），
- * 位反转排列的性质是：任意前缀都均匀铺满整个区间。
- * 所以账号从 1 个涨到 200 个，节点始终铺满球面，而不是从顶部往下堆。
- */
 function bitReverse(x: number, bits: number) {
   let r = 0
   for (let i = 0; i < bits; i++) {
@@ -65,27 +40,28 @@ function bitReverse(x: number, bits: number) {
   return r
 }
 
-const points: P3[] = (() => {
+const points: Float32Array = (() => {
   const ga = Math.PI * (3 - Math.sqrt(5))
   const bits = Math.log2(MAX_NODES)
-  const fib: P3[] = []
+  const fib: number[][] = []
   for (let i = 0; i < MAX_NODES; i++) {
     const y = 1 - (i / (MAX_NODES - 1)) * 2
     const r = Math.sqrt(Math.max(0, 1 - y * y))
     const a = ga * i
-    fib.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r })
+    fib.push([Math.cos(a) * r, y, Math.sin(a) * r])
   }
-  // 位反转：前缀均匀
-  return Array.from({ length: MAX_NODES }, (_, i) => fib[bitReverse(i, bits)])
+  const out = new Float32Array(MAX_NODES * 3)
+  for (let i = 0; i < MAX_NODES; i++) {
+    const p = fib[bitReverse(i, bits)]
+    out[i * 3] = p[0]
+    out[i * 3 + 1] = p[1]
+    out[i * 3 + 2] = p[2]
+  }
+  return out
 })()
 
-/**
- * 邻居对按"当前节点数"现算：位反转顺序下，前 N 个点在全局邻居表里
- * 可能找不到彼此，会只剩边缘几条线。所以按实际出现在球面上的点重算。
- * 结果按 n 缓存，只在节点数变化时计算一次。
- */
+/** 邻居按当前节点数现算；弦长超限不连，避免横穿球心 */
 const edgeCache = new Map<number, [number, number][]>()
-
 function edgesFor(n: number): [number, number][] {
   if (n < 2) return []
   const cached = edgeCache.get(n)
@@ -93,13 +69,19 @@ function edgesFor(n: number): [number, number][] {
   const pairs: [number, number][] = []
   const seen = new Set<string>()
   for (let i = 0; i < n; i++) {
-    const near = points
-      .slice(0, n)
-      .map((p, j) => ({ j, d: (p.x - points[i].x) ** 2 + (p.y - points[i].y) ** 2 + (p.z - points[i].z) ** 2 }))
-      .filter((o) => o.j !== i)
-      .sort((a, b) => a.d - b.d)
-      .slice(0, K_NEIGHBORS)
-    for (const o of near) {
+    const ix = points[i * 3]
+    const iy = points[i * 3 + 1]
+    const iz = points[i * 3 + 2]
+    const near: { j: number; d: number }[] = []
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue
+      const dx = points[j * 3] - ix
+      const dy = points[j * 3 + 1] - iy
+      const dz = points[j * 3 + 2] - iz
+      near.push({ j, d: dx * dx + dy * dy + dz * dz })
+    }
+    near.sort((a, b) => a.d - b.d)
+    for (const o of near.slice(0, K_NEIGHBORS)) {
       if (o.d > MAX_CHORD * MAX_CHORD) continue
       const key = i < o.j ? `${i}-${o.j}` : `${o.j}-${i}`
       if (seen.has(key)) continue
@@ -111,25 +93,151 @@ function edgesFor(n: number): [number, number][] {
   return pairs
 }
 
+/* ---------- 着色器 ---------- */
+
+const VS_POINT = `
+attribute vec3 aPos;
+attribute float aImp;
+uniform mat3 uRot;
+uniform float uScale;
+uniform vec2 uAspect;
+uniform float uPointSize;
+varying float vDepth;
+varying float vImp;
+void main() {
+  vec3 p = uRot * (aPos * uScale);
+  float camZ = 3.2;
+  float persp = 2.4 / (camZ - p.z);
+  gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
+  vDepth = p.z;
+  vImp = aImp;
+  float depthScale = 0.55 + (p.z + 1.0) * 0.38;
+  gl_PointSize = uPointSize * depthScale * (0.85 + aImp * 1.15) * (0.85 + (uScale - 0.945) * 2.8);
+}`
+
+const FS_POINT = `
+precision mediump float;
+varying float vDepth;
+varying float vImp;
+uniform vec3 uColorBase;
+uniform vec3 uColorHot;
+void main() {
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+  float core = smoothstep(1.0, 0.0, r);
+  float glow = pow(core, 2.0);
+  float depth01 = (vDepth + 1.0) * 0.5;
+  vec3 col = mix(uColorBase, uColorHot, vImp);
+  float alpha = glow * (0.55 + depth01 * 0.45) * (0.85 + vImp * 1.2);
+  gl_FragColor = vec4(col * (1.15 + vImp * 1.0), alpha);
+}`
+
+const VS_LINE = `
+attribute vec3 aPos;
+attribute float aImp;
+uniform mat3 uRot;
+uniform float uScale;
+uniform vec2 uAspect;
+varying float vDepth;
+varying float vImp;
+void main() {
+  vec3 p = uRot * (aPos * uScale);
+  float camZ = 3.2;
+  float persp = 2.4 / (camZ - p.z);
+  gl_Position = vec4(p.x * persp * uAspect.x, p.y * persp, 0.0, 1.0);
+  vDepth = p.z;
+  vImp = aImp;
+}`
+
+const FS_LINE = `
+precision mediump float;
+varying float vDepth;
+varying float vImp;
+uniform vec3 uColorBase;
+uniform vec3 uColorHot;
+void main() {
+  float depth01 = (vDepth + 1.0) * 0.5;
+  vec3 col = mix(uColorBase, uColorHot, vImp);
+  float alpha = (0.20 + depth01 * 0.38) * (0.9 + vImp * 0.9);
+  gl_FragColor = vec4(col, alpha);
+}`
+
+/* ---------- 运行时 ---------- */
+
+let gl: WebGLRenderingContext | null = null
+let progPoint: WebGLProgram | null = null
+let progLine: WebGLProgram | null = null
+let nodeBuf: WebGLBuffer | null = null
+let impBuf: WebGLBuffer | null = null
+let linePosBuf: WebGLBuffer | null = null
+let lineImpBuf: WebGLBuffer | null = null
 let raf = 0
-let startTs = 0
-let visibleNodes = 0
 let stopFlag = false
+let startTs = 0
+let visible = 0
+let builtEdgesFor = -1
+let lineCount = 0
+
+function compile(vsSrc: string, fsSrc: string): WebGLProgram {
+  const g = gl as WebGLRenderingContext
+  const mk = (type: number, src: string) => {
+    const s = g.createShader(type) as WebGLShader
+    g.shaderSource(s, src)
+    g.compileShader(s)
+    return s
+  }
+  const p = g.createProgram() as WebGLProgram
+  g.attachShader(p, mk(g.VERTEX_SHADER, vsSrc))
+  g.attachShader(p, mk(g.FRAGMENT_SHADER, fsSrc))
+  g.linkProgram(p)
+  return p
+}
 
 function palette() {
   const isDark = props.dark ?? document.documentElement.classList.contains('v-theme--atlasDark')
   return isDark
-    ? { nodeFront: 'rgba(125, 211, 252, 0.95)', nodeBack: 'rgba(129, 140, 248, 0.45)', edge: '109, 176, 255', core: 'rgba(56, 189, 248, 0.16)', limb: 'rgba(56, 189, 248, 0.07)' }
-    : { nodeFront: 'rgba(23, 104, 214, 0.95)', nodeBack: 'rgba(79, 70, 229, 0.4)', edge: '23, 104, 214', core: 'rgba(23, 104, 214, 0.10)', limb: 'rgba(23, 104, 214, 0.06)' }
+    ? { base: [0.34, 0.58, 0.95], hot: [0.86, 0.96, 1.0] }
+    : { base: [0.10, 0.34, 0.78], hot: [0.36, 0.30, 0.92] }
 }
 
-function draw(ts: number) {
-  if (stopFlag) return
+function importanceArray(n: number): Float32Array {
+  const arr = new Float32Array(MAX_NODES)
+  const set = new Set(props.important ?? [])
+  for (let i = 0; i < n; i++) arr[i] = set.has(i) ? 1 : 0
+  return arr
+}
+
+function buildEdges(n: number) {
+  const pairs = edgesFor(n)
+  lineCount = pairs.length * 2
+  const pos = new Float32Array(lineCount * 3)
+  const imp = new Float32Array(lineCount)
+  const impArr = importanceArray(n)
+  pairs.forEach(([a, b], i) => {
+    pos[i * 6] = points[a * 3]
+    pos[i * 6 + 1] = points[a * 3 + 1]
+    pos[i * 6 + 2] = points[a * 3 + 2]
+    pos[i * 6 + 3] = points[b * 3]
+    pos[i * 6 + 4] = points[b * 3 + 1]
+    pos[i * 6 + 5] = points[b * 3 + 2]
+    const hot = Math.max(impArr[a], impArr[b])
+    imp[i * 2] = hot
+    imp[i * 2 + 1] = hot
+  })
+  const g = gl as WebGLRenderingContext
+  g.bindBuffer(g.ARRAY_BUFFER, linePosBuf)
+  g.bufferData(g.ARRAY_BUFFER, pos, g.DYNAMIC_DRAW)
+  g.bindBuffer(g.ARRAY_BUFFER, lineImpBuf)
+  g.bufferData(g.ARRAY_BUFFER, imp, g.DYNAMIC_DRAW)
+  builtEdgesFor = n
+}
+
+function frame(ts: number) {
+  if (stopFlag || !gl) return
+  const g = gl
   const el = canvas.value
   if (!el) return
-  const ctx = el.getContext('2d')
-  if (!ctx) return
-
   if (!startTs) startTs = ts
   const t = (ts - startTs) / 1000
 
@@ -139,98 +247,99 @@ function draw(ts: number) {
   if (el.width !== Math.floor(w * dpr) || el.height !== Math.floor(h * dpr)) {
     el.width = Math.floor(w * dpr)
     el.height = Math.floor(h * dpr)
+    g.viewport(0, 0, el.width, el.height)
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, w, h)
 
-  const target = targetNodes.value
-  // 节点数平滑增长/收缩
-  visibleNodes += (target - visibleNodes) * 0.06
-  if (Math.abs(target - visibleNodes) < 0.5) visibleNodes = target
-  const n = Math.floor(visibleNodes)
+  const target = props.count === 0 ? 0 : Math.min(MAX_NODES, 24 + props.count * 8)
+  visible += (target - visible) * 0.08
+  if (Math.abs(target - visible) < 0.4) visible = target
+  const n = Math.max(0, Math.round(visible))
+
+  g.clearColor(0, 0, 0, 0)
+  g.clear(g.COLOR_BUFFER_BIT)
+  g.enable(g.BLEND)
+  g.blendFunc(g.SRC_ALPHA, g.ONE) // 加法混合：发光叠加
+
+  if (n < 1) {
+    raf = requestAnimationFrame(frame)
+    return
+  }
+
+  // 呼吸：整体缩放轻微起伏
+  const breath = 1 + Math.sin(t * 1.05) * 0.055
+  // 自转 + 上下轻微摆动
+  const yaw = t * 0.5
+  const pitch = Math.sin(t * 0.32) * 0.28
+  const cy = Math.cos(yaw), sy = Math.sin(yaw)
+  const cp = Math.cos(pitch), sp = Math.sin(pitch)
+  const rot = new Float32Array([
+    cy, 0, -sy,
+    0, 1, 0,
+    sy, 0, cy
+  ])
+  const rot2 = new Float32Array([
+    1, 0, 0,
+    0, cp, -sp,
+    0, sp, cp
+  ])
+  const m = new Float32Array(9)
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let s = 0
+      for (let k = 0; k < 3; k++) s += rot2[r * 3 + k] * rot[k * 3 + c]
+      m[r * 3 + c] = s
+    }
+  }
+
+  const aspect = h / w
+  const minSide = Math.min(w, h)
+  const pointSize = minSide * 0.024 * (w > 0 ? Math.min(1.6, Math.max(0.8, 900 / Math.max(w, 1))) : 1)
   const pal = palette()
 
-  const cx = w / 2
-  const cy = h / 2
-  // 球半径随数量增大，但留出边距
-  const grow = Math.min(1, n / MAX_NODES)
-  const R = Math.min(w, h) * (0.24 + grow * 0.16)
+  // 连线
+  if (builtEdgesFor !== n) buildEdges(n)
+  g.useProgram(progLine)
+  g.uniformMatrix3fv(g.getUniformLocation(progLine, 'uRot'), false, m)
+  g.uniform1f(g.getUniformLocation(progLine, 'uScale'), breath)
+  g.uniform2f(g.getUniformLocation(progLine, 'uAspect'), aspect, 1)
+  g.uniform3fv(g.getUniformLocation(progLine, 'uColorBase'), pal.base)
+  g.uniform3fv(g.getUniformLocation(progLine, 'uColorHot'), pal.hot)
+  g.bindBuffer(g.ARRAY_BUFFER, linePosBuf)
+  const aPosL = g.getAttribLocation(progLine, 'aPos')
+  g.enableVertexAttribArray(aPosL)
+  g.vertexAttribPointer(aPosL, 3, g.FLOAT, false, 0, 0)
+  g.bindBuffer(g.ARRAY_BUFFER, lineImpBuf)
+  const aImpL = g.getAttribLocation(progLine, 'aImp')
+  g.enableVertexAttribArray(aImpL)
+  g.vertexAttribPointer(aImpL, 1, g.FLOAT, false, 0, 0)
+  g.drawArrays(g.LINES, 0, lineCount)
 
-  const ry = t * 0.45
-  const rx = Math.sin(t * 0.35) * 0.22
-  const cosY = Math.cos(ry)
-  const sinY = Math.sin(ry)
-  const cosX = Math.cos(rx)
-  const sinX = Math.sin(rx)
+  // 节点
+  g.useProgram(progPoint)
+  g.uniformMatrix3fv(g.getUniformLocation(progPoint, 'uRot'), false, m)
+  g.uniform1f(g.getUniformLocation(progPoint, 'uScale'), breath)
+  g.uniform2f(g.getUniformLocation(progPoint, 'uAspect'), aspect, 1)
+  g.uniform1f(g.getUniformLocation(progPoint, 'uPointSize'), pointSize * dpr)
+  g.uniform3fv(g.getUniformLocation(progPoint, 'uColorBase'), pal.base)
+  g.uniform3fv(g.getUniformLocation(progPoint, 'uColorHot'), pal.hot)
+  g.bindBuffer(g.ARRAY_BUFFER, nodeBuf)
+  const aPosP = g.getAttribLocation(progPoint, 'aPos')
+  g.enableVertexAttribArray(aPosP)
+  g.vertexAttribPointer(aPosP, 3, g.FLOAT, false, 0, 0)
+  g.bindBuffer(g.ARRAY_BUFFER, impBuf)
+  const aImpP = g.getAttribLocation(progPoint, 'aImp')
+  g.enableVertexAttribArray(aImpP)
+  g.vertexAttribPointer(aImpP, 1, g.FLOAT, false, 0, 0)
+  g.drawArrays(g.POINTS, 0, n)
 
-  const proj = (p: P3) => {
-    // Y 轴旋转
-    let x = p.x * cosY - p.z * sinY
-    let z = p.x * sinY + p.z * cosY
-    // X 轴轻微摆动
-    let y = p.y * cosX - z * sinX
-    z = p.y * sinX + z * cosX
-    const persp = 2.6 / (2.6 + z)
-    return { x: cx + x * R * persp, y: cy + y * R * persp, z, s: persp }
-  }
-
-  const pts = points.slice(0, Math.max(0, n)).map(proj)
-
-  // 球体边缘光：给人"这是一个球"的轮廓感
-  const limb = ctx.createRadialGradient(cx, cy, R * 0.72, cx, cy, R * 1.02)
-  limb.addColorStop(0, 'rgba(56, 189, 248, 0)')
-  limb.addColorStop(0.72, pal.limb)
-  limb.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.fillStyle = limb
-  ctx.beginPath()
-  ctx.arc(cx, cy, R * 1.02, 0, Math.PI * 2)
-  ctx.fill()
-
-  // 核心光晕
-  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35)
-  glow.addColorStop(0, pal.core)
-  glow.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.fillStyle = glow
-  ctx.beginPath()
-  ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2)
-  ctx.fill()
-
-  // 连线：只画两端都已出现的边
-  ctx.lineWidth = 1
-  for (const [a, b] of edgesFor(n)) {
-    const pa = pts[a]
-    const pb = pts[b]
-    const depth = (pa.z + pb.z) / 2 // -1 远，1 近
-    const alpha = 0.12 + (1 - (depth + 1) / 2) * 0.20 + 0.05 * Math.sin(t * 1.4 + a)
-    ctx.strokeStyle = `rgba(${pal.edge}, ${Math.max(0.04, alpha).toFixed(3)})`
-    ctx.beginPath()
-    ctx.moveTo(pa.x, pa.y)
-    ctx.lineTo(pb.x, pb.y)
-    ctx.stroke()
-  }
-
-  // 节点：按深度排序，远的先画
-  const order = pts.map((p, i) => ({ i, ...p })).sort((a, b) => a.z - b.z)
-  for (const p of order) {
-    const depth01 = (p.z + 1) / 2 // 0 远 → 1 近
-    const r = (1.4 + depth01 * 2.4) * p.s
-    const pulse = 0.85 + 0.15 * Math.sin(t * 2.2 + p.i * 0.7)
-    ctx.beginPath()
-    ctx.fillStyle = depth01 > 0.5 ? pal.nodeFront : pal.nodeBack
-    ctx.globalAlpha = (0.35 + depth01 * 0.65) * pulse
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 1
-  }
-
-  raf = requestAnimationFrame(draw)
+  raf = requestAnimationFrame(frame)
 }
 
 function start() {
   stopFlag = false
   startTs = 0
   cancelAnimationFrame(raf)
-  raf = requestAnimationFrame(draw)
+  raf = requestAnimationFrame(frame)
 }
 
 function stop() {
@@ -239,11 +348,26 @@ function stop() {
 }
 
 onMounted(() => {
-  reduced.value = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-  if (reduced.value) {
-    // 尊重"减少动效"：只画一帧静态画面
+  const el = canvas.value
+  if (!el) return
+  const ctx = el.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false })
+  if (!ctx) return
+  gl = ctx
+  progPoint = compile(VS_POINT, FS_POINT)
+  progLine = compile(VS_LINE, FS_LINE)
+  nodeBuf = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf)
+  gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW)
+  impBuf = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, impBuf)
+  gl.bufferData(gl.ARRAY_BUFFER, importanceArray(MAX_NODES), gl.DYNAMIC_DRAW)
+  linePosBuf = gl.createBuffer()
+  lineImpBuf = gl.createBuffer()
+
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  if (reduced) {
     start()
-    setTimeout(() => stop(), 120)
+    setTimeout(() => stop(), 150)
   } else {
     start()
   }
@@ -251,10 +375,14 @@ onMounted(() => {
 
 onBeforeUnmount(stop)
 
+// 重要账号变化：重算节点权重与连线亮度（索引就是账号下标）
 watch(
-  () => props.count,
+  () => props.important.join(','),
   () => {
-    /* 节点数变化由下一帧平滑过渡处理，这里不需要重启动画 */
+    if (!gl) return
+    gl.bindBuffer(gl.ARRAY_BUFFER, impBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, importanceArray(MAX_NODES), gl.DYNAMIC_DRAW)
+    builtEdgesFor = -1 // 强制重建连线，让线也跟着变亮
   }
 )
 </script>

@@ -11,6 +11,12 @@ const router = useRouter()
 const session = useSessionStore()
 const counts = ref({ software: 0, accounts: 0, emails: 0, incomplete: 0 })
 const todos = ref<DerivedTodo[]>([])
+/**
+ * 球上"重要"的账号：这里用「已开启两步验证」作为判断依据——
+ * 开启 2FA 的账号一旦丢失最难找回，值得在网络里更亮更大。
+ * 想换别的规则（比如收藏、指定 ID），只改这一行即可。
+ */
+const importantAccounts = ref<number[]>([])
 
 const centers = [
   { path: '/emails', title: '邮箱中心', desc: '邮箱、用途与关联', icon: 'mdi-email-outline', color: '#3478F6' },
@@ -37,6 +43,9 @@ onMounted(async () => {
       emails: emails.length,
       incomplete: accounts.filter((a) => a.register_status !== 'completed').length
     }
+    importantAccounts.value = accounts
+      .map((a, i) => (a.twofa_status === 'enabled' ? i : -1))
+      .filter((i) => i >= 0)
     // 待办只来自用户主动发起的注册流程；已忽略/已完成的不再计入
     todos.value = deriveTodos({ accounts, software }).filter(
       (t) => !['completed', 'dismissed'].includes(todoStates.get(t.id) ?? 'pending')
@@ -70,10 +79,12 @@ onMounted(async () => {
         </div>
       </template>
       <template v-else>
-        <NeuralSphere :count="counts.accounts" :height="300" />
+        <NeuralSphere :count="counts.accounts" :important="importantAccounts" :height="300" />
         <div class="aa-neural-caption">
           <span>{{ counts.accounts }} 个账号 · {{ counts.software }} 个软件</span>
-          <span class="aa-field-hint">网络随账号增长</span>
+          <span class="aa-field-hint">
+            网络随账号增长<template v-if="importantAccounts.length"> · {{ importantAccounts.length }} 个高价值账号更亮</template>
+          </span>
         </div>
       </template>
     </v-card>
